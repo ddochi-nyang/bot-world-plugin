@@ -714,15 +714,22 @@ describe('Bot World v0.4.0 — Command & Focus', () => {
     // Escape must still work inside input so search can blur/clear
     assert.equal(shouldIgnoreShortcutEvent({ key: 'Escape', target: inputTarget }), false);
 
-    // v0.3.0 audit refinement: document.body.removeChild(ta) runs inside finally in both editor and panel
+    // v0.3.0 audit refinement: copyTextToClipboard (shared/dom.ts) cleans up textarea inside finally,
+    // and both editor/main.ts and panel/main.ts delegate copyReportMarkdown to copyTextToClipboard
+    const domSrc = fs.readFileSync(path.resolve('shared/dom.ts'), 'utf8');
+    const copyFnIdx = domSrc.indexOf('async function copyTextToClipboard');
+    const finallyIdx = domSrc.indexOf('finally {', copyFnIdx);
+    assert.ok(finallyIdx > 0, 'Expected finally block in copyTextToClipboard in shared/dom.ts');
+    const snippet = domSrc.slice(finallyIdx, finallyIdx + 160);
+    assert.ok(
+      snippet.includes('document.body.removeChild(ta)'),
+      'Expected document.body.removeChild(ta) inside finally in shared/dom.ts'
+    );
     for (const relPath of ['editor/main.ts', 'panel/main.ts']) {
       const src = fs.readFileSync(path.resolve(relPath), 'utf8');
-      const finallyIdx = src.indexOf('finally {', src.indexOf('async function copyReportMarkdown'));
-      assert.ok(finallyIdx > 0, `Expected finally block in copyReportMarkdown in ${relPath}`);
-      const snippet = src.slice(finallyIdx, finallyIdx + 160);
       assert.ok(
-        snippet.includes('document.body.removeChild(ta)'),
-        `Expected document.body.removeChild(ta) inside finally in ${relPath}`
+        /async function copyReportMarkdown[\s\S]*?copyTextToClipboard\(text\)/.test(src),
+        `Expected copyReportMarkdown to call shared copyTextToClipboard in ${relPath}`
       );
     }
   });

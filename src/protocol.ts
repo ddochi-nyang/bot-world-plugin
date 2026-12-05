@@ -6,6 +6,7 @@ import type {
   BotWorldStatePayload,
   CharacterId,
   CreatorAssetsState,
+  DeliveryMode,
   DeskPropId,
   FocusTerminalResponse,
   GitRangeDays,
@@ -23,6 +24,8 @@ import type {
   ViewMode,
   WeatherMode,
 } from './types.ts';
+
+export type { DeliveryMode, ItemReplyResponse, QuickSendResponse };
 
 declare module 'orca' {
   interface PluginRequests {

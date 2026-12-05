@@ -430,6 +430,9 @@ export type UiDictionary = {
   quickSendInvalidError: string;
   quickSendFailedToast: (reason: string) => string;
   quickSendSentToast: (botName: string) => string;
+  quickSendFallbackFocusedToast: (botName: string) => string;
+  quickSendFallbackCopyOnlyToast: (botName: string) => string;
+  quickSendFallbackManualToast: (botName: string) => string;
   quickSendChips: readonly { label: string; prompt: string }[];
   quickSendDemoReply: string;
   quickSendRedactedBubble: string;
@@ -563,8 +566,21 @@ export type UiDictionary = {
   needsYouRedactedPrompt: string;
   needsYouReplySentToast: (botName: string, itemNumber: number) => string;
   needsYouReplyFailedToast: (reason: string) => string;
+  needsYouFallbackFocusedToast: (botName: string, itemNumber: number) => string;
+  needsYouFallbackCopyOnlyToast: (botName: string, itemNumber: number) => string;
+  needsYouFallbackManualToast: (botName: string, itemNumber: number) => string;
   needsYouReplyDisabledError: string;
   needsYouUnknownItemError: string;
+  deliveryErrorNoActiveSenderTerminal: string;
+  deliveryErrorAgentSendUnsupported: string;
+  deliveryErrorNoChatSession: string;
+  deliveryErrorAgentUnknown: string;
+  deliveryErrorTerminalAgentRefused: string;
+  deliveryErrorChatOpenFailed: string;
+  deliveryErrorTimeout: string;
+  deliveryErrorCliUnavailable: string;
+  deliveryErrorRequestFailed: string;
+  deliveryErrorGeneric: string;
   watchdogBadge: (minutes: number) => string;
   watchdogStuckTitle: (minutes: number) => string;
   watchdogStuckDetail: (statusLabel: string, tool: string | null, task: string | null) => string;
@@ -1014,6 +1030,12 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
     quickSendInvalidError: 'Message must be 1–500 characters without control characters.',
     quickSendFailedToast: (reason) => `Quick Send failed: ${reason}`,
     quickSendSentToast: (botName) => `Sent to ${botName}`,
+    quickSendFallbackFocusedToast: (botName) =>
+      `Switched to ${botName}'s chat tab and copied your message. Paste to send.`,
+    quickSendFallbackCopyOnlyToast: (botName) =>
+      `Copied message. Move to ${botName}'s chat tab and paste to send.`,
+    quickSendFallbackManualToast: (botName) =>
+      `Direct send is unavailable; kept your text. Copy it and paste in ${botName}'s chat tab.`,
     quickSendChips: [
       { label: 'Status check', prompt: 'Status check: please share a brief progress update.' },
       { label: 'Review PR', prompt: 'Please review the latest PR and summarize key findings.' },
@@ -1190,9 +1212,27 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
     needsYouRedactedPrompt: 'Decision required (details hidden in Redact mode).',
     needsYouReplySentToast: (botName, itemNumber) => `Sent decision reply to ${botName} (#${itemNumber})`,
     needsYouReplyFailedToast: (reason) => `Decision reply failed: ${reason}`,
+    needsYouFallbackFocusedToast: (botName, itemNumber) =>
+      `Switched to ${botName}'s chat tab and copied #${itemNumber} reply. Paste to send.`,
+    needsYouFallbackCopyOnlyToast: (botName, itemNumber) =>
+      `Copied #${itemNumber} reply. Move to ${botName}'s chat tab and paste to send.`,
+    needsYouFallbackManualToast: (botName, itemNumber) =>
+      `Direct send is unavailable; kept #${itemNumber} reply. Copy it and paste in ${botName}'s chat tab.`,
     needsYouReplyDisabledError:
       'Quick Reply is disabled. Enable "Allow Quick Send to Bots" in Plugin Settings.',
     needsYouUnknownItemError: 'Matching Needs You item was not found on this bot.',
+    deliveryErrorNoActiveSenderTerminal:
+      'Direct send requires an active chat session. Move to the bot chat tab and paste to send.',
+    deliveryErrorAgentSendUnsupported:
+      'Direct agent messaging is not supported in this Orca version.',
+    deliveryErrorNoChatSession: 'No active chat session was found for this bot.',
+    deliveryErrorAgentUnknown: 'Target bot chat session was not found.',
+    deliveryErrorTerminalAgentRefused: 'Cannot send directly to a terminal-only agent.',
+    deliveryErrorChatOpenFailed: 'Could not switch to the bot chat tab.',
+    deliveryErrorTimeout: 'Request timed out. Please try again.',
+    deliveryErrorCliUnavailable: 'Orca CLI or runtime is currently unavailable.',
+    deliveryErrorRequestFailed: 'Request failed.',
+    deliveryErrorGeneric: 'Unable to deliver message.',
     watchdogBadge: (minutes) => `⏳ ${minutes}m`,
     watchdogStuckTitle: (minutes) => `Stuck / Long-running (${minutes}m without change)`,
     watchdogStuckDetail: (statusLabel, tool, task) => {
@@ -1668,6 +1708,12 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
     quickSendInvalidError: '메시지는 제어 문자 없이 1~500자로 입력해 주세요.',
     quickSendFailedToast: (reason) => `빠른 전송 실패: ${reason}`,
     quickSendSentToast: (botName) => `${botName}에게 전송됨`,
+    quickSendFallbackFocusedToast: (botName) =>
+      `${botName} 봇 채팅 탭으로 이동하고 메시지를 복사했습니다. 붙여넣어 전송하세요.`,
+    quickSendFallbackCopyOnlyToast: (botName) =>
+      `메시지를 복사했습니다. ${botName} 봇 채팅 탭으로 이동해 붙여넣어 전송하세요.`,
+    quickSendFallbackManualToast: (botName) =>
+      `직접 전송이 지원되지 않아 입력 내용을 유지했습니다. 복사한 뒤 ${botName} 봇 채팅 탭에 붙여넣어 전송하세요.`,
     quickSendChips: [
       { label: '진행 상황', prompt: '현재 작업 진행 상황을 간단히 공유해 주세요.' },
       { label: 'PR 리뷰', prompt: '최신 PR 변경 사항을 리뷰하고 핵심 내용을 요약해 주세요.' },
@@ -1844,9 +1890,27 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
     needsYouRedactedPrompt: '결정이 필요합니다 (가림 모드에서 질문·선택지 숨김).',
     needsYouReplySentToast: (botName, itemNumber) => `${botName} (#${itemNumber})에 결정 응답 전송됨`,
     needsYouReplyFailedToast: (reason) => `결정 응답 전송 실패: ${reason}`,
+    needsYouFallbackFocusedToast: (botName, itemNumber) =>
+      `${botName} (#${itemNumber}) 봇 채팅 탭으로 이동하고 응답을 복사했습니다. 붙여넣어 전송하세요.`,
+    needsYouFallbackCopyOnlyToast: (botName, itemNumber) =>
+      `#${itemNumber} 응답을 복사했습니다. ${botName} 봇 채팅 탭으로 이동해 붙여넣어 전송하세요.`,
+    needsYouFallbackManualToast: (botName, itemNumber) =>
+      `직접 전송이 지원되지 않아 #${itemNumber} 응답을 유지했습니다. 복사한 뒤 ${botName} 봇 채팅 탭에 붙여넣어 전송하세요.`,
     needsYouReplyDisabledError:
       '원클릭 응답이 비활성화되어 있습니다. 플러그인 설정에서 "Allow Quick Send to Bots"를 켜 주세요.',
     needsYouUnknownItemError: '해당 봇에서 일치하는 결정 대기 항목을 찾지 못했습니다.',
+    deliveryErrorNoActiveSenderTerminal:
+      '활성 발신 터미널이 없어 직접 전송할 수 없습니다. 봇 채팅 탭으로 이동해 붙여넣어 전송하세요.',
+    deliveryErrorAgentSendUnsupported:
+      '현재 Orca 버전에서 직접 메시지 전송을 지원하지 않습니다.',
+    deliveryErrorNoChatSession: '봇의 활성 채팅 세션을 찾을 수 없습니다.',
+    deliveryErrorAgentUnknown: '대상 봇의 채팅 세션을 찾을 수 없습니다.',
+    deliveryErrorTerminalAgentRefused: '터미널 전용 에이전트에는 직접 전송할 수 없습니다.',
+    deliveryErrorChatOpenFailed: '봇 채팅 탭으로 이동하지 못했습니다.',
+    deliveryErrorTimeout: '요청 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.',
+    deliveryErrorCliUnavailable: 'Orca CLI 또는 런타임에 연결할 수 없습니다.',
+    deliveryErrorRequestFailed: '요청을 처리하지 못했습니다.',
+    deliveryErrorGeneric: '메시지를 전송하지 못했습니다.',
     watchdogBadge: (minutes) => `⏳ ${minutes}m`,
     watchdogStuckTitle: (minutes) => `정체 감지 (변화 없이 ${minutes}분 경과)`,
     watchdogStuckDetail: (statusLabel, tool, task) => {

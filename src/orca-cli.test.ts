@@ -7,8 +7,16 @@ import {
   OrcaCli,
   OrcaCliError,
   assertAllowedSubcommand,
+  buildItemReplyArgs,
   buildMinimalSafeEnv,
+  buildOpenBotChatArgs,
+  buildQuickSendArgs,
   clampLimit,
+  normalizeAgentSessionId,
+  normalizeChatId,
+  openBotChat,
+  replyNeedsOwnerItem,
+  sendQuickBotMessage,
   validateBotName,
   validateCursor,
   validateSince,
@@ -271,5 +279,141 @@ describe('OrcaCli security & argument validation', () => {
     };
     await session.step(malformedClient, { forceFull: true });
     assert.equal(session.snapshot.runtime.connected, true);
+  });
+
+  test('normalizes agent session & chat IDs, prevents hyphen flag injection, and scrubs stderr/paths on write errors', async () => {
+    const uuid = '00000000-0000-0000-0000-000000000000';
+    assert.equal(normalizeAgentSessionId(uuid), `orca_session_id:${uuid}`);
+    assert.equal(normalizeAgentSessionId(`orca_session_id:${uuid}`), `orca_session_id:${uuid}`);
+    assert.equal(normalizeAgentSessionId(`chat:orca_session_id:${uuid}`), `orca_session_id:${uuid}`);
+    assert.equal(normalizeAgentSessionId(`chat:${uuid}`), `orca_session_id:${uuid}`);
+    assert.equal(normalizeAgentSessionId('chat-work'), 'orca_session_id:chat-work');
+
+    assert.equal(normalizeChatId(uuid), uuid);
+    assert.equal(normalizeChatId(`chat:${uuid}`), uuid);
+    assert.equal(normalizeChatId(`chat:orca_session_id:${uuid}`), uuid);
+
+    for (const badId of [
+      '',
+      '   ',
+      ' id',
+      'id ',
+      'id with space',
+      '-flag',
+      '--json',
+      'orca_session_id:-flag',
+      'chat:-flag',
+      'chat:orca_session_id:-flag',
+      'term_worker_1',
+      'chat:term_worker_1',
+      'bot:Ops',
+      'id\n1',
+      'id\x001',
+      'id;rm',
+    ]) {
+      assert.throws(() => normalizeAgentSessionId(badId), isOrcaCliError);
+      assert.throws(() => normalizeChatId(badId), isOrcaCliError);
+    }
+
+    // Leading '-' and '--now' messages use --text=<value> so CLI parser cannot interpret them as flags
+    assert.deepEqual(buildQuickSendArgs(uuid, '-hello'), [
+      'agent',
+      'send',
+      '--id',
+      `orca_session_id:${uuid}`,
+      '--text=-hello',
+      '--json',
+    ]);
+    assert.deepEqual(buildQuickSendArgs(`chat:${uuid}`, '--now'), [
+      'agent',
+      'send',
+      '--id',
+      `orca_session_id:${uuid}`,
+      '--text=--now',
+      '--json',
+    ]);
+    assert.deepEqual(buildItemReplyArgs(`chat:orca_session_id:${uuid}`, 14, '--now'), [
+      'agent',
+      'send',
+      '--id',
+      `orca_session_id:${uuid}`,
+      '--text=[Item #14] --now',
+      '--json',
+    ]);
+    assert.deepEqual(buildOpenBotChatArgs(`chat:${uuid}`, 'Ops Lead'), [
+      'bot',
+      'chats',
+      'open',
+      uuid,
+      '--bot',
+      'Ops Lead',
+      '--focus',
+      '--json',
+    ]);
+
+    // Write commands remain outside read-only allowlist
+    for (const writeArgs of [
+      buildQuickSendArgs(uuid, 'probe'),
+      buildItemReplyArgs(uuid, 1, 'ok'),
+      buildOpenBotChatArgs(uuid, 'Ops Lead'),
+    ]) {
+      assert.throws(
+        () => assertAllowedSubcommand(writeArgs),
+        (err: unknown) => err instanceof OrcaCliError && err.code === 'disallowed_command'
+      );
+    }
+
+    // Write errors normalize to safe codes without leaking raw stderr or filesystem paths
+    await assert.rejects(
+      () =>
+        sendQuickBotMessage(uuid, 'probe', {
+          runner: async () => ({
+            stdout: JSON.stringify({
+              ok: false,
+              error: { code: 'invalid_argument', message: 'Unknown command: agent send at /Users/alice/secret' },
+            }),
+            stderr: '',
+            exitCode: 1,
+          }),
+        }),
+      (err: unknown) =>
+        err instanceof OrcaCliError &&
+        err.safeCode === 'agent_send_unsupported' &&
+        !err.message.includes('/Users/') &&
+        !err.message.includes('alice')
+    );
+
+    await assert.rejects(
+      () =>
+        replyNeedsOwnerItem(uuid, 7, 'yes', {
+          runner: async () => ({
+            stdout: '',
+            stderr: 'Terminal agents are refused at /Users/alice/.orca/runtime',
+            exitCode: 1,
+          }),
+        }),
+      (err: unknown) =>
+        err instanceof OrcaCliError &&
+        err.safeCode === 'terminal_agent_refused' &&
+        !err.message.includes('/Users/')
+    );
+
+    await assert.rejects(
+      () =>
+        openBotChat(uuid, 'Ops Lead', {
+          runner: async () => ({
+            stdout: JSON.stringify({
+              ok: false,
+              error: { code: 'invalid_argument', message: 'Chat closed at /Users/alice/bots' },
+            }),
+            stderr: '',
+            exitCode: 1,
+          }),
+        }),
+      (err: unknown) =>
+        err instanceof OrcaCliError &&
+        err.safeCode === 'chat_open_failed' &&
+        !err.message.includes('/Users/')
+    );
   });
 });

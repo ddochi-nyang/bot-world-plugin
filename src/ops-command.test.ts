@@ -4,6 +4,7 @@ import { assert, describe, mockHost, mountWorker, test } from 'orca/testing';
 import { renderBotDetail } from '../shared/bot-detail-view.ts';
 import { createDemoOfficeSession } from '../shared/demo-office.ts';
 import { UI_STRINGS } from '../shared/i18n.ts';
+import { resolveItemReplyResponseOutcome } from '../shared/quick-send.ts';
 import {
   buildOfficeReport,
   buildStandupMarkdown,
@@ -242,6 +243,7 @@ describe('Bot World Stage-2 Operational Command Center & Stage-1 Polish', () => 
               title: 'Approve deploy for alice@example.com',
               status: 'needs_you',
               version: 1,
+              chat: { id: 'chat-item-42' },
               question: {
                 ask: {
                   questions: [
@@ -270,6 +272,7 @@ describe('Bot World Stage-2 Operational Command Center & Stage-1 Polish', () => 
     );
     const parsedItem = snap.items['u-1'];
     assert.ok(parsedItem);
+    assert.equal(parsedItem.chatId, 'chat-item-42');
     assert.equal(parsedItem.optionsCount, 2);
     assert.equal(parsedItem.questionOptions?.length, 2);
     assert.equal(parsedItem.questionOptions?.[0].label, 'Deploy canary');
@@ -277,26 +280,31 @@ describe('Bot World Stage-2 Operational Command Center & Stage-1 Polish', () => 
     assert.ok(!parsedItem.questionOptions?.[0].detail?.includes('bob@example.com'));
     assert.ok(!parsedItem.questionPrompt?.includes('ghp_12345678901234567890'));
 
-    // 2. prepareSnapshotForUi masks questionPrompt and questionOptions in Redact Mode
+    // 2. prepareSnapshotForUi masks questionPrompt, questionOptions, and chatId in Redact Mode
     const unredactedUi = prepareSnapshotForUi(snap, false, 'en');
     assert.equal(unredactedUi.items['u-1'].questionOptions?.length, 2);
+    assert.equal(unredactedUi.items['u-1'].chatId, 'chat-item-42');
     const redactedUi = prepareSnapshotForUi(snap, true, 'en');
     assert.equal(redactedUi.items['u-1'].questionPrompt, null);
     assert.deepEqual(redactedUi.items['u-1'].questionOptions, []);
+    assert.equal(redactedUi.items['u-1'].chatId, undefined);
 
     // 3. buildItemReplyArgs stays strictly separated from read-only allowlist & blocks injection
-    const args = buildItemReplyArgs('Security', 42, 'Deploy canary');
+    const args = buildItemReplyArgs('chat:orca_session_id:chat-item-42', 42, 'Deploy canary');
     assert.deepEqual(args, [
-      'orchestration',
+      'agent',
       'send',
-      '--to',
-      'bot:Security',
-      '--item',
-      '42',
-      '--subject',
-      'Bot World Decision Reply',
-      '--body',
-      'Deploy canary',
+      '--id',
+      'orca_session_id:chat-item-42',
+      '--text=[Item #42] Deploy canary',
+      '--json',
+    ]);
+    assert.deepEqual(buildItemReplyArgs('chat-item-42', 42, '--now'), [
+      'agent',
+      'send',
+      '--id',
+      'orca_session_id:chat-item-42',
+      '--text=[Item #42] --now',
       '--json',
     ]);
     assert.throws(
@@ -306,18 +314,23 @@ describe('Bot World Stage-2 Operational Command Center & Stage-1 Polish', () => 
     for (const badNum of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 1_000_000_000]) {
       assert.throws(() => validateItemNumber(badNum), OrcaCliError);
     }
-    for (const badBot of ['', '-evil', 'bot;rm', 'bot\x00']) {
-      assert.throws(() => buildItemReplyArgs(badBot, 1, 'ok'), OrcaCliError);
+    for (const badSession of ['', '-evil', 'chat;rm', 'chat\x00', 'term_1']) {
+      assert.throws(() => buildItemReplyArgs(badSession, 1, 'ok'), OrcaCliError);
     }
     for (const badBody of ['', '   ', 'bad\x00text', 'x'.repeat(501)]) {
-      assert.throws(() => buildItemReplyArgs('Security', 1, badBody), OrcaCliError);
+      assert.throws(() => buildItemReplyArgs('chat-item-42', 1, badBody), OrcaCliError);
     }
 
-    // 4. botWorld.replyNeedsOwnerItem RPC guard, validation, cooldown, refresh
+    // 4. botWorld.replyNeedsOwnerItem RPC guard, item.chat.id routing, fallback, cooldown, refresh
     let clockMs = 10_000;
-    const cliCalls: Array<{ botName: string; itemNumber: number; answerText: string }> = [];
+    const cliCalls: Array<{ sessionId: string; itemNumber: number; answerText: string }> = [];
+    const openCalls: Array<{ chatId: string; botName: string }> = [];
     let itemStillNeedsYou = true;
     let pollListCount = 0;
+    let includeItemChatId = true;
+    let includeHomeChat = true;
+    let replyMode: 'ok' | 'unsupported' = 'ok';
+    let openChatFails = false;
 
     const mockClient: OrcaClient = {
       isStopped: () => false,
@@ -331,7 +344,15 @@ describe('Bot World Stage-2 Operational Command Center & Stage-1 Polish', () => 
           bots: [{ id: 'bot-sec', name: 'Security', agent: 'claude', paused: false, specialty: 'IAM' }],
         },
       }),
-      botChats: async () => ({ ok: true, result: { bot: 'Security', chats: [] } }),
+      botChats: async () => ({
+        ok: true,
+        result: {
+          bot: 'Security',
+          chats: includeHomeChat
+            ? [{ id: 'chat-sec-home', title: 'Home', home: true, lastActivityAt: 1000 }]
+            : [],
+        },
+      }),
       botItemList: async () => {
         pollListCount++;
         return {
@@ -346,6 +367,7 @@ describe('Bot World Stage-2 Operational Command Center & Stage-1 Polish', () => 
                 title: 'IAM Check',
                 status: itemStillNeedsYou ? 'needs_you' : 'in_progress',
                 version: 1,
+                ...(includeItemChatId ? { chat: { id: 'chat-item-14' } } : {}),
                 question: {
                   ask: {
                     questions: [
@@ -385,10 +407,20 @@ describe('Bot World Stage-2 Operational Command Center & Stage-1 Polish', () => 
           workerOrca = orca;
           controller = new BotWorldWorkerController(orca, mockClient, {
             nowMs: () => clockMs,
-            replyNeedsOwnerItem: async (botName, itemNumber, answerText) => {
-              cliCalls.push({ botName, itemNumber, answerText });
+            replyNeedsOwnerItem: async (sessionId, itemNumber, answerText) => {
+              cliCalls.push({ sessionId, itemNumber, answerText });
+              if (replyMode === 'unsupported') {
+                throw new OrcaCliError('non_zero_exit', 'agent_send_unsupported', 'agent_send_unsupported');
+              }
               itemStillNeedsYou = false;
               return { ok: true, result: { sent: true } };
+            },
+            openBotChat: async (chatId, botName) => {
+              openCalls.push({ chatId, botName });
+              if (openChatFails) {
+                throw new OrcaCliError('non_zero_exit', 'chat_open_failed', 'chat_open_failed');
+              }
+              return { ok: true, result: { focused: true } };
             },
           });
           await controller.init({ disableAutoLoop: true });
@@ -437,9 +469,12 @@ describe('Bot World Stage-2 Operational Command Center & Stage-1 Polish', () => 
         answerText: 'Restrict prefix',
       });
       assert.equal(okRes.ok, true);
+      if (okRes.ok) {
+        assert.equal(okRes.deliveryMode, 'direct');
+      }
       assert.equal(cliCalls.length, 1);
       assert.deepEqual(cliCalls[0], {
-        botName: 'Security',
+        sessionId: 'orca_session_id:chat-item-14',
         itemNumber: 14,
         answerText: 'Restrict prefix',
       });
@@ -455,14 +490,85 @@ describe('Bot World Stage-2 Operational Command Center & Stage-1 Polish', () => 
       });
       assert.equal(rateLimited.ok, false);
       if (!rateLimited.ok) assert.equal(rateLimited.code, 'rate_limited');
+
+      // Unsupported agent send falls back to bot chats open (item.chatId first) + fallback_chat_copy
+      clockMs += 2_500;
+      replyMode = 'unsupported';
+      const fallbackRes = await worker.request('botWorld.replyNeedsOwnerItem', {
+        botId: 'bot-sec',
+        itemNumber: 14,
+        answerText: 'Restrict prefix',
+      });
+      assert.deepEqual(fallbackRes, {
+        ok: true,
+        botId: 'bot-sec',
+        botName: 'Security',
+        itemNumber: 14,
+        deliveryMode: 'fallback_chat_copy',
+        chatFocused: true,
+        clipboardText: '[Item #14] Restrict prefix',
+        fallbackReason: 'agent_send_unsupported',
+      });
+      assert.deepEqual(openCalls[0], { chatId: 'chat-item-14', botName: 'Security' });
+
+      // Missing item.chatId & homeChatId falls back to no_chat_session + chatFocused: false
+      clockMs += 2_500;
+      includeItemChatId = false;
+      includeHomeChat = false;
+      openChatFails = true;
+      const controllerAccess = controller as unknown as {
+        session: { snapshot: WorldSnapshot };
+      };
+      controllerAccess.session.snapshot.bots['bot-sec'].homeChatId = null;
+      await controller.runPollTick(true);
+      const noChatRes = await worker.request('botWorld.replyNeedsOwnerItem', {
+        botId: 'bot-sec',
+        itemNumber: 14,
+        answerText: 'Manual paste',
+      });
+      assert.deepEqual(noChatRes, {
+        ok: true,
+        botId: 'bot-sec',
+        botName: 'Security',
+        itemNumber: 14,
+        deliveryMode: 'fallback_chat_copy',
+        chatFocused: false,
+        clipboardText: '[Item #14] Manual paste',
+        fallbackReason: 'no_chat_session',
+      });
     } finally {
       await worker.deactivate();
     }
 
-    // 5. Demo mode isolation & renderBotDetail action card modes
+    // 5. Demo mode isolation (deliveryMode: 'demo') & renderBotDetail action card modes
     const demo = createDemoOfficeSession(1_700_100_000_000);
     const demoRes = demo.replyNeedsOwnerItem('demo-security', 14, 'Restrict to staging prefix');
     assert.ok(demoRes);
+    assert.equal(demoRes.deliveryMode, 'demo');
+
+    // Webview Needs You outcome helper handles fallback copy failure by preserving draft
+    const outcomeCopyFail = await resolveItemReplyResponseOutcome({
+      response: {
+        ok: true,
+        botId: 'bot-sec',
+        botName: 'Security',
+        itemNumber: 14,
+        deliveryMode: 'fallback_chat_copy',
+        chatFocused: false,
+        clipboardText: '[Item #14] Keep text',
+        fallbackReason: 'no_chat_session',
+      },
+      botId: 'bot-sec',
+      itemNumber: 14,
+      snapshot: makeNeedsYouSnapshot(),
+      locale: 'ko',
+      redactMode: false,
+      answerText: 'Keep text',
+      copyText: async () => false,
+    });
+    assert.equal(outcomeCopyFail.clearDraft, false);
+    assert.equal(outcomeCopyFail.preserveTextForDraft, '[Item #14] Keep text');
+    assert.ok(outcomeCopyFail.toastMessage.includes('직접 전송이 지원되지 않아'));
     const demoPayload = demo.getPayload({
       themeId: 'startup_office',
       redactMode: false,

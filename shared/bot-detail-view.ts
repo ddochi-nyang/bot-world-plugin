@@ -35,7 +35,9 @@ import {
   xpFloorForLevel,
 } from './bot-rpg.ts';
 import { validateCustomAssetDataUrl } from './creator-studio.ts';
-import { type DomChild, clearChildren, el } from './dom.ts';
+import { type DomChild, clearChildren, copyTextToClipboard, el } from './dom.ts';
+
+export { copyTextToClipboard };
 import { getBotRedactedAlias, orderedSnapshotBotIds } from './filter.ts';
 import { localizeBotErrorMessage, tStrings } from './i18n.ts';
 import { type OfficeBadgeId, badgeDisplayMeta } from './office-badges.ts';

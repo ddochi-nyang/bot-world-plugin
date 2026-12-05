@@ -59,6 +59,10 @@ import {
   OrcaCli,
   OrcaCliError,
   type OrcaClient,
+  normalizeAgentSessionId,
+  normalizeChatId,
+  normalizeDeliveryFailureCode,
+  openBotChat,
   replyNeedsOwnerItem,
   sendQuickBotMessage,
   validateQuickMessageBody,
@@ -72,7 +76,9 @@ import {
   type AtmosphereMode,
   type BossRaidMode,
   type BossRaidStats,
+  type BotItemState,
   type BotRpgStore,
+  type BotState,
   type BotWorldStatePayload,
   type CharacterId,
   type CreatorAssetsState,
@@ -82,6 +88,7 @@ import {
   MAX_BOT_APPEARANCES,
   type OpenWorkspaceResponse,
   type QuickSendResponse,
+  type SafeDeliveryFailureCode,
   type SoundMode,
   type StuckAlert,
   type ThemeId,
@@ -172,12 +179,13 @@ type StoredPrefs = {
   hasLanguageOverride: boolean;
 };
 
-export type QuickSendFn = (botName: string, message: string) => Promise<CliEnvelope<unknown>>;
+export type QuickSendFn = (sessionId: string, message: string) => Promise<CliEnvelope<unknown>>;
 export type ItemReplyFn = (
-  botName: string,
+  sessionId: string,
   itemNumber: number,
   answerText: string
 ) => Promise<CliEnvelope<unknown>>;
+export type OpenBotChatFn = (chatId: string, botName: string) => Promise<CliEnvelope<unknown>>;
 export const QUICK_SEND_COOLDOWN_MS = 2_000;
 
 function validateHostTargetId(raw: unknown, fieldName: string): string {
@@ -398,6 +406,7 @@ export function prepareSnapshotForUi(
         status: maskedStatus,
         currentTaskTitle: redactLabel(bot.name, statusLabel),
         currentTool: null,
+        terminalHandle: null,
       },
       enumerable: true,
       writable: true,
@@ -427,9 +436,10 @@ export function prepareSnapshotForUi(
   const items: WorldSnapshot['items'] = {};
   for (const [id, it] of Object.entries(scrubbed.items)) {
     if (!isSafeKey(id)) continue;
+    const { chatId: _omitChatId, ...restIt } = it;
     Object.defineProperty(items, id, {
       value: {
-        ...it,
+        ...restIt,
         title: `#${it.number}`,
         questionPrompt: null,
         questionOptions: [],
@@ -604,6 +614,7 @@ export class BotWorldWorkerController {
   private readonly cli: OrcaClient;
   private readonly quickSendFn: QuickSendFn;
   private readonly itemReplyFn: ItemReplyFn;
+  private readonly openBotChatFn: OpenBotChatFn;
   private readonly nowMs: () => number;
   private readonly quickSendCooldowns = new Map<string, number>();
   private readonly itemReplyCooldowns = new Map<string, number>();
@@ -682,6 +693,7 @@ export class BotWorldWorkerController {
     options?: {
       quickSend?: QuickSendFn;
       replyNeedsOwnerItem?: ItemReplyFn;
+      openBotChat?: OpenBotChatFn;
       nowMs?: () => number;
       gitExec?: GitExecRunner;
       localRepoRoots?: readonly LocalRepoCandidate[];
@@ -690,10 +702,12 @@ export class BotWorldWorkerController {
     this.orca = orca;
     this.cli = cli ?? new OrcaCli();
     this.quickSendFn =
-      options?.quickSend ?? ((botName, message) => sendQuickBotMessage(botName, message));
+      options?.quickSend ?? ((sessionId, message) => sendQuickBotMessage(sessionId, message));
     this.itemReplyFn =
       options?.replyNeedsOwnerItem ??
-      ((botName, itemNumber, answerText) => replyNeedsOwnerItem(botName, itemNumber, answerText));
+      ((sessionId, itemNumber, answerText) => replyNeedsOwnerItem(sessionId, itemNumber, answerText));
+    this.openBotChatFn =
+      options?.openBotChat ?? ((chatId, botName) => openBotChat(chatId, botName));
     this.nowMs = options?.nowMs ?? (() => Date.now());
     this.gitRepoRegistry = new GitRepoRegistry({ execRunner: options?.gitExec });
     this.injectedRepoRoots = options?.localRepoRoots ? [...options.localRepoRoots] : [];
@@ -1159,6 +1173,153 @@ export class BotWorldWorkerController {
     };
   }
 
+  private resolveSessionIdCandidates(bot: BotState, item?: BotItemState): string | null {
+    const rawCandidates: Array<string | null | undefined> = [item?.chatId, bot.homeChatId];
+    if (
+      bot.terminalHandle &&
+      (bot.terminalHandle.startsWith('orca_session_id:') || bot.terminalHandle.startsWith('chat:'))
+    ) {
+      rawCandidates.push(bot.terminalHandle);
+    }
+    for (const raw of rawCandidates) {
+      if (typeof raw !== 'string' || raw.length === 0) continue;
+      try {
+        return normalizeAgentSessionId(raw);
+      } catch {
+        // Skip invalid candidate and fall through
+      }
+    }
+    return null;
+  }
+
+  private resolveChatIdsForOpen(bot: BotState, item?: BotItemState): string[] {
+    const out: string[] = [];
+    for (const raw of [item?.chatId, bot.homeChatId]) {
+      if (typeof raw !== 'string' || raw.length === 0) continue;
+      try {
+        const clean = normalizeChatId(raw);
+        if (!out.includes(clean)) {
+          out.push(clean);
+        }
+      } catch {
+        // Skip invalid candidate
+      }
+    }
+    return out;
+  }
+
+  private async tryFocusFallbackTarget(
+    snapshot: WorldSnapshot,
+    bot: BotState,
+    chatIdsForOpen: readonly string[]
+  ): Promise<boolean> {
+    for (const chatId of chatIdsForOpen) {
+      try {
+        const openRes = await this.openBotChatFn(chatId, bot.name);
+        if (openRes && openRes.ok) {
+          return true;
+        }
+      } catch {
+        // Continue to next chat candidate or workspace:write Host API fallback
+      }
+    }
+
+    const botWorkers = Object.values(snapshot.workers)
+      .filter((w) => w.parentBotId === bot.id || w.parentBotName === bot.name)
+      .sort(
+        (a, b) =>
+          Number(isWorkerActive(b)) - Number(isWorkerActive(a)) ||
+          (b.updatedAt ?? 0) - (a.updatedAt ?? 0)
+      );
+
+    if (this.orca.host.has('terminal.focus')) {
+      const termCandidates: string[] = [];
+      if (
+        typeof bot.terminalHandle === 'string' &&
+        bot.terminalHandle.length > 0 &&
+        !bot.terminalHandle.startsWith('orca_session_id:') &&
+        !bot.terminalHandle.startsWith('chat:')
+      ) {
+        termCandidates.push(bot.terminalHandle);
+      }
+      for (const w of botWorkers) {
+        if (w.terminalHandle && !termCandidates.includes(w.terminalHandle)) {
+          termCandidates.push(w.terminalHandle);
+        }
+      }
+      for (const rawTid of termCandidates) {
+        try {
+          const terminalId = validateHostTargetId(rawTid, 'terminalId');
+          const res = await this.orca.host.call('terminal.focus', { terminalId });
+          if (res?.focused) {
+            return true;
+          }
+        } catch {
+          // Try next terminal or workspace fallback
+        }
+      }
+    }
+
+    if (this.orca.host.has('workspace.open')) {
+      for (const w of botWorkers) {
+        if (!w.worktreeId) continue;
+        try {
+          const workspaceId = validateHostTargetId(w.worktreeId, 'workspaceId');
+          const res = await this.orca.host.call('workspace.open', { workspaceId });
+          if (res?.opened) {
+            return true;
+          }
+        } catch {
+          // Try next workspace
+        }
+      }
+    }
+
+    return false;
+  }
+
+  private async deliverWithFallback(params: {
+    snapshot: WorldSnapshot;
+    bot: BotState;
+    item?: BotItemState;
+    clipboardText: string;
+    sendDirect: (sessionId: string) => Promise<CliEnvelope<unknown>>;
+  }): Promise<{
+    deliveryMode: 'direct' | 'fallback_chat_copy';
+    chatFocused?: boolean;
+    clipboardText?: string;
+    fallbackReason?: SafeDeliveryFailureCode;
+  }> {
+    const sessionId = this.resolveSessionIdCandidates(params.bot, params.item);
+    let fallbackReason: SafeDeliveryFailureCode = 'no_chat_session';
+
+    if (sessionId !== null) {
+      try {
+        const env = await params.sendDirect(sessionId);
+        if (env && env.ok) {
+          try {
+            await this.runPollTick(true);
+          } catch {
+            // Best-effort immediate refresh after successful direct send
+          }
+          return { deliveryMode: 'direct' };
+        }
+        fallbackReason = normalizeDeliveryFailureCode(env?.error ?? 'delivery_failed', 'agent_send');
+      } catch (err) {
+        fallbackReason = normalizeDeliveryFailureCode(err, 'agent_send');
+      }
+    }
+
+    const chatIdsForOpen = this.resolveChatIdsForOpen(params.bot, params.item);
+    const chatFocused = await this.tryFocusFallbackTarget(params.snapshot, params.bot, chatIdsForOpen);
+    return {
+      deliveryMode: 'fallback_chat_copy',
+      chatFocused,
+      clipboardText: params.clipboardText,
+      fallbackReason,
+    };
+  }
+
   private async updateStatusBar(): Promise<void> {
     if (!this.orca.host.has('statusBar.update')) return;
     try {
@@ -1546,11 +1707,11 @@ export class BotWorldWorkerController {
         let cleanMessage: string;
         try {
           cleanMessage = validateQuickMessageBody(clean.message as string);
-        } catch (err) {
+        } catch {
           return {
             ok: false,
             code: 'invalid_params',
-            error: err instanceof OrcaCliError ? s.quickSendInvalidError : s.quickSendInvalidError,
+            error: s.quickSendInvalidError,
           };
         }
 
@@ -1572,20 +1733,19 @@ export class BotWorldWorkerController {
         }
         this.quickSendCooldowns.set(rawBotId, now);
 
-        try {
-          await this.quickSendFn(bot.name, cleanMessage);
-        } catch (err) {
-          const rawMsg = err instanceof Error ? err.message : 'Quick Send failed';
-          return { ok: false, code: 'cli_error', error: scrubAll(rawMsg) };
-        }
+        const delivery = await this.deliverWithFallback({
+          snapshot: latestSnap,
+          bot,
+          clipboardText: cleanMessage,
+          sendDirect: (sessionId) => this.quickSendFn(sessionId, cleanMessage),
+        });
 
-        try {
-          await this.runPollTick(true);
-        } catch {
-          // Best-effort immediate refresh after successful quick send
-        }
-
-        return { ok: true, botId: bot.id, botName: scrubAll(bot.name) };
+        return {
+          ok: true,
+          botId: bot.id,
+          botName: scrubAll(bot.name),
+          ...delivery,
+        };
       }),
 
       this.orca.panels.handle('botWorld.replyNeedsOwnerItem', async (input): Promise<ItemReplyResponse> => {
@@ -1649,24 +1809,20 @@ export class BotWorldWorkerController {
         }
         this.itemReplyCooldowns.set(rawBotId, now);
 
-        try {
-          await this.itemReplyFn(bot.name, rawItemNumber, cleanAnswer);
-        } catch (err) {
-          const rawMsg = err instanceof Error ? err.message : 'Decision reply failed';
-          return { ok: false, code: 'cli_error', error: scrubAll(rawMsg) };
-        }
-
-        try {
-          await this.runPollTick(true);
-        } catch {
-          // Best-effort immediate refresh after successful item reply
-        }
+        const delivery = await this.deliverWithFallback({
+          snapshot: latestSnap,
+          bot,
+          item: matchingItem,
+          clipboardText: `[Item #${rawItemNumber}] ${cleanAnswer}`,
+          sendDirect: (sessionId) => this.itemReplyFn(sessionId, rawItemNumber, cleanAnswer),
+        });
 
         return {
           ok: true,
           botId: bot.id,
           botName: scrubAll(bot.name),
           itemNumber: rawItemNumber,
+          ...delivery,
         };
       }),
 

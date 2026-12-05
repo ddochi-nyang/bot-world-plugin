@@ -415,12 +415,20 @@ export function applyBotItemsScoped(
         ? scrubAll(ownerBotNameRaw)
         : scrubAll(resBotName);
 
+    const chatObj = asObj(raw.chat);
+    const chatIdRaw = chatObj ? asStr(chatObj.id) : asStr(raw.chatId);
+    const chatId =
+      chatIdRaw !== null && chatIdRaw.trim().length > 0 && !/[\x00-\x1f\x7f]/.test(chatIdRaw)
+        ? chatIdRaw.trim()
+        : undefined;
+
     const [qPrompt, optsCount, qOptions] = extractQuestionSummary(asObj(raw.question));
     const itemState: BotItemState = {
       uid,
       number: asNum(raw.number) ?? 0,
       ownerBotId,
       ownerBotName,
+      ...(chatId ? { chatId } : {}),
       title: scrubAll(asStr(raw.title) ?? ''),
       status: asStr(raw.status) ?? 'planned',
       version: asNum(raw.version) ?? 0,
@@ -1047,11 +1055,20 @@ export function recomputeBotStatuses(
         let bestTool: string | null = null;
         let bestTitle: string | null = null;
         let bestUpdated: number | null = bot.lastActivityAt;
+        let bestTerminalHandle: string | null = null;
 
         for (const agent of sortedAgents) {
           const ts = asNum(agent.updatedAt);
           if (ts !== null && (bestUpdated === null || ts > bestUpdated)) {
             bestUpdated = ts;
+          }
+          const rawOrcaSid = asStr(agent.orcaSessionId);
+          const agentHandle =
+            asStr(agent.terminalHandle) ??
+            asStr(agent.address) ??
+            (rawOrcaSid && rawOrcaSid.trim().length > 0 ? `orca_session_id:${rawOrcaSid.trim()}` : null);
+          if (bestTerminalHandle === null && agentHandle && agentHandle.trim().length > 0) {
+            bestTerminalHandle = agentHandle.trim();
           }
           const actObj = asObj(agent.activity);
           const t = asStr(agent.taskTitle) ?? (actObj ? asStr(actObj.title) : null);
@@ -1080,6 +1097,9 @@ export function recomputeBotStatuses(
 
         bot.lastActivityAt = bestUpdated;
         bot.currentTool = bestTool;
+        if (bestTerminalHandle !== null) {
+          bot.terminalHandle = bestTerminalHandle;
+        }
         if (bestTitle !== null) {
           bot.currentTaskTitle = bestTitle;
         }

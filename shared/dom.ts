@@ -160,3 +160,33 @@ export function clearChildren(parent: HTMLElement): void {
 export function setText(target: HTMLElement, text: string): void {
   target.textContent = text;
 }
+
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  let ok = false;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    }
+  } catch {
+    ok = false;
+  }
+  if (!ok && typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+    let ta: HTMLTextAreaElement | null = null;
+    try {
+      ta = document.createElement('textarea');
+      ta.value = text;
+      ta.className = 'bw-sr-only';
+      document.body.appendChild(ta);
+      ta.select();
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    } finally {
+      if (ta && ta.parentNode) {
+        document.body.removeChild(ta);
+      }
+    }
+  }
+  return ok;
+}

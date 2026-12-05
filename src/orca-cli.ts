@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { safeJsonParse } from './types.ts';
+import { type SafeDeliveryFailureCode, safeJsonParse } from './types.ts';
 
 export const TRUSTED_ORCA_PATHS: readonly string[] = [
   '/Applications/Orca.app/Contents/Resources/bin/orca',
@@ -70,6 +70,7 @@ export class OrcaCliError extends Error {
     | 'non_zero_exit'
     | 'json_error'
     | 'stopped';
+  readonly safeCode?: SafeDeliveryFailureCode;
 
   constructor(
     code:
@@ -82,11 +83,13 @@ export class OrcaCliError extends Error {
       | 'non_zero_exit'
       | 'json_error'
       | 'stopped',
-    message: string
+    message: string,
+    safeCode?: SafeDeliveryFailureCode
   ) {
     super(message);
     this.name = 'OrcaCliError';
     this.code = code;
+    this.safeCode = safeCode;
   }
 }
 
@@ -713,16 +716,73 @@ export class OrcaCli implements OrcaClient {
   }
 }
 
+const SAFE_ID_PART_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+function extractSafeChatOrSessionPart(rawId: string, label: string): string {
+  if (typeof rawId !== 'string') {
+    throw new OrcaCliError('invalid_argument', `${label} must be a string`, 'invalid_argument');
+  }
+  if (rawId.length === 0 || /\s/.test(rawId) || CONTROL_CHAR_RE.test(rawId)) {
+    throw new OrcaCliError(
+      'invalid_argument',
+      `${label} cannot be empty or contain whitespace or control characters`,
+      'invalid_argument'
+    );
+  }
+  if (rawId.startsWith('-')) {
+    throw new OrcaCliError('invalid_argument', `${label} cannot start with "-"`, 'invalid_argument');
+  }
+
+  let rest = rawId;
+  if (rest.startsWith('chat:')) {
+    rest = rest.slice('chat:'.length);
+  }
+  if (rest.startsWith('orca_session_id:')) {
+    rest = rest.slice('orca_session_id:'.length);
+  }
+
+  if (
+    rest.length === 0 ||
+    rest.length > 128 ||
+    rest.startsWith('-') ||
+    rest.startsWith('term_') ||
+    !SAFE_ID_PART_RE.test(rest)
+  ) {
+    throw new OrcaCliError('invalid_argument', `${label} contains invalid characters`, 'invalid_argument');
+  }
+  return rest;
+}
+
+/**
+ * Normalizes a chat/agent session identifier to `orca_session_id:<id>` while rejecting
+ * whitespace, control chars, leading `-`, terminal handles, and shell/flag metacharacters.
+ */
+export function normalizeAgentSessionId(rawId: string): string {
+  const idPart = extractSafeChatOrSessionPart(rawId, 'sessionId');
+  return `orca_session_id:${idPart}`;
+}
+
+/**
+ * Normalizes and strictly validates a bot chat identifier for `orca bot chats open`.
+ */
+export function normalizeChatId(rawId: string): string {
+  return extractSafeChatOrSessionPart(rawId, 'chatId');
+}
+
 /**
  * Validates an opt-in Quick Send message body.
  * Rejects NUL and ASCII control characters (normalizing tabs/newlines cleanly) and enforces 1..500 chars.
  */
 export function validateQuickMessageBody(rawMessage: string): string {
   if (typeof rawMessage !== 'string') {
-    throw new OrcaCliError('invalid_argument', 'message must be a string');
+    throw new OrcaCliError('invalid_argument', 'message must be a string', 'invalid_argument');
   }
   if (rawMessage.includes('\0') || QUICK_MESSAGE_CONTROL_CHAR_RE.test(rawMessage)) {
-    throw new OrcaCliError('invalid_argument', 'message contains disallowed control characters');
+    throw new OrcaCliError(
+      'invalid_argument',
+      'message contains disallowed control characters',
+      'invalid_argument'
+    );
   }
   const normalized = rawMessage
     .replace(/\r\n?/g, '\n')
@@ -732,57 +792,48 @@ export function validateQuickMessageBody(rawMessage: string): string {
   if (charCount === 0 || charCount > MAX_QUICK_MESSAGE_CHARS) {
     throw new OrcaCliError(
       'invalid_argument',
-      `message must be 1..${MAX_QUICK_MESSAGE_CHARS} characters`
+      `message must be 1..${MAX_QUICK_MESSAGE_CHARS} characters`,
+      'invalid_argument'
     );
   }
   return normalized;
 }
 
 /**
- * Builds an execFile argument vector for opt-in Quick Send.
+ * Builds an execFile argument vector for opt-in Quick Send via `orca agent send`.
+ * Uses `--text=<msg>` so messages starting with `-` (e.g. `--now`) are never parsed as CLI flags.
  * Kept strictly separate from the read-only `assertAllowedSubcommand()` allowlist.
  */
-export function buildQuickSendArgs(botName: string, message: string): string[] {
-  const cleanBot = validateBotName(botName);
+export function buildQuickSendArgs(sessionId: string, message: string): string[] {
+  const cleanSessionId = normalizeAgentSessionId(sessionId);
   const cleanBody = validateQuickMessageBody(message);
-  return [
-    'orchestration',
-    'send',
-    '--to',
-    `bot:${cleanBot}`,
-    '--subject',
-    'Bot World Quick Message',
-    '--body',
-    cleanBody,
-    '--json',
-  ];
+  return ['agent', 'send', '--id', cleanSessionId, `--text=${cleanBody}`, '--json'];
 }
 
 /**
- * Builds an execFile argument vector for opt-in Needs You item replies.
+ * Builds an execFile argument vector for opt-in Needs You item replies via `orca agent send`.
+ * Uses `--text=<msg>` so replies starting with `-` are never parsed as CLI flags.
  * Kept strictly separate from the read-only `assertAllowedSubcommand()` allowlist.
  */
 export function buildItemReplyArgs(
-  botName: string,
+  sessionId: string,
   itemNumber: number,
-  answerText: string
+  answer: string
 ): string[] {
-  const cleanBot = validateBotName(botName);
+  const cleanSessionId = normalizeAgentSessionId(sessionId);
   const cleanNum = validateItemNumber(itemNumber);
-  const cleanBody = validateQuickMessageBody(answerText);
-  return [
-    'orchestration',
-    'send',
-    '--to',
-    `bot:${cleanBot}`,
-    '--item',
-    String(cleanNum),
-    '--subject',
-    'Bot World Decision Reply',
-    '--body',
-    cleanBody,
-    '--json',
-  ];
+  const cleanAnswer = validateQuickMessageBody(answer);
+  return ['agent', 'send', '--id', cleanSessionId, `--text=[Item #${cleanNum}] ${cleanAnswer}`, '--json'];
+}
+
+/**
+ * Builds an execFile argument vector for focusing/reopening a bot chat tab via `orca bot chats open`.
+ * Kept strictly separate from the read-only `assertAllowedSubcommand()` allowlist.
+ */
+export function buildOpenBotChatArgs(chatId: string, botName: string): string[] {
+  const cleanChatId = normalizeChatId(chatId);
+  const cleanBot = validateBotName(botName);
+  return ['bot', 'chats', 'open', cleanChatId, '--bot', cleanBot, '--focus', '--json'];
 }
 
 export type CliWriteOptions = {
@@ -793,9 +844,106 @@ export type CliWriteOptions = {
   signal?: AbortSignal;
 };
 
+type WriteCommandContext = 'agent_send' | 'chat_open';
+
+function classifyRawWriteError(
+  context: WriteCommandContext,
+  rawCode?: string,
+  rawMessage?: string
+): SafeDeliveryFailureCode {
+  const codeLower = (rawCode ?? '').trim().toLowerCase();
+  const msgLower = (rawMessage ?? '').trim().toLowerCase();
+
+  if (codeLower === 'timeout' || msgLower.includes('timed out')) {
+    return 'timeout';
+  }
+  if (
+    codeLower === 'runtime_unavailable' ||
+    msgLower.includes('not reachable') ||
+    msgLower.includes('runtime_unavailable') ||
+    msgLower.includes('runtime unavailable')
+  ) {
+    return 'runtime_unavailable';
+  }
+  if (
+    codeLower === 'binary_not_found' ||
+    codeLower === 'cli_unavailable' ||
+    codeLower === 'output_too_large' ||
+    codeLower === 'json_error' ||
+    codeLower === 'stopped'
+  ) {
+    return 'cli_unavailable';
+  }
+  if (context === 'chat_open') {
+    return 'chat_open_failed';
+  }
+  if (codeLower === 'agent_unknown' || msgLower.includes('no agent ')) {
+    return 'agent_unknown';
+  }
+  if (
+    codeLower === 'terminal_agent_refused' ||
+    codeLower === 'no_active_sender_terminal' ||
+    msgLower.includes('terminal agents are refused') ||
+    msgLower.includes('terminal agent') ||
+    msgLower.includes('no_active_sender_terminal')
+  ) {
+    return 'terminal_agent_refused';
+  }
+  if (
+    codeLower === 'agent_send_unsupported' ||
+    msgLower.includes('unknown command') ||
+    msgLower.includes('unknown subcommand') ||
+    msgLower.includes('unknown flag')
+  ) {
+    return 'agent_send_unsupported';
+  }
+  if (codeLower === 'no_chat_session') {
+    return 'no_chat_session';
+  }
+  if (codeLower === 'invalid_argument') {
+    return 'invalid_argument';
+  }
+  return 'delivery_failed';
+}
+
+/**
+ * Normalizes any CLI/runner error into a fixed safe failure code without exposing
+ * raw stderr or filesystem paths.
+ */
+export function normalizeDeliveryFailureCode(
+  err: unknown,
+  context: WriteCommandContext = 'agent_send'
+): SafeDeliveryFailureCode {
+  if (err instanceof OrcaCliError) {
+    if (err.safeCode) return err.safeCode;
+    if (err.code === 'timeout') return 'timeout';
+    if (err.code === 'runtime_unavailable') return 'runtime_unavailable';
+    if (
+      err.code === 'binary_not_found' ||
+      err.code === 'output_too_large' ||
+      err.code === 'json_error' ||
+      err.code === 'stopped'
+    ) {
+      return 'cli_unavailable';
+    }
+    return classifyRawWriteError(context, err.code, err.message);
+  }
+  if (err && typeof err === 'object') {
+    const rec = err as { code?: unknown; message?: unknown };
+    const rawCode = typeof rec.code === 'string' ? rec.code : undefined;
+    const rawMsg = typeof rec.message === 'string' ? rec.message : undefined;
+    return classifyRawWriteError(context, rawCode, rawMsg);
+  }
+  if (typeof err === 'string') {
+    return classifyRawWriteError(context, undefined, err);
+  }
+  return context === 'chat_open' ? 'chat_open_failed' : 'delivery_failed';
+}
+
 async function runWriteEnvelope(
   args: readonly string[],
-  options?: CliWriteOptions
+  options?: CliWriteOptions,
+  context: WriteCommandContext = 'agent_send'
 ): Promise<CliEnvelope<unknown>> {
   const hasCustomRunner = Boolean(options?.runner);
   const execPath = hasCustomRunner
@@ -804,7 +952,7 @@ async function runWriteEnvelope(
       : options.binaryPath
     : discoverOrcaBinary();
   if (!execPath) {
-    throw new OrcaCliError('binary_not_found', 'Trusted Orca CLI binary not found');
+    throw new OrcaCliError('binary_not_found', 'cli_unavailable', 'cli_unavailable');
   }
 
   const runner = options?.runner ?? defaultExecFileRunner;
@@ -812,69 +960,84 @@ async function runWriteEnvelope(
   const timeoutMs = Math.max(100, Math.min(MAX_CLI_TIMEOUT_MS, Math.trunc(rawTimeout)));
   const env = options?.env ?? buildMinimalSafeEnv();
 
-  const res = await runner(execPath, args, {
-    timeoutMs,
-    maxBufferBytes: MAX_CLI_OUTPUT_BYTES,
-    env,
-    signal: options?.signal,
-  });
+  let res: CliRunnerResult;
+  try {
+    res = await runner(execPath, args, {
+      timeoutMs,
+      maxBufferBytes: MAX_CLI_OUTPUT_BYTES,
+      env,
+      signal: options?.signal,
+    });
+  } catch (err) {
+    const safeCode = normalizeDeliveryFailureCode(err, context);
+    const cliCode = err instanceof OrcaCliError ? err.code : 'non_zero_exit';
+    throw new OrcaCliError(cliCode, safeCode, safeCode);
+  }
 
   if (Buffer.byteLength(res.stdout, 'utf8') > MAX_CLI_OUTPUT_BYTES) {
-    throw new OrcaCliError('output_too_large', 'CLI stdout exceeded 2 MiB');
+    throw new OrcaCliError('output_too_large', 'cli_unavailable', 'cli_unavailable');
   }
 
   if (res.exitCode !== 0 && res.stdout.trim().length === 0) {
-    const stderr = res.stderr.trim();
-    if (stderr.includes('not reachable') || stderr.includes('runtime_unavailable')) {
-      throw new OrcaCliError('runtime_unavailable', stderr || 'Orca runtime unavailable');
-    }
+    const safeCode = classifyRawWriteError(context, undefined, res.stderr);
     throw new OrcaCliError(
-      'non_zero_exit',
-      `orca command exited with ${String(res.exitCode)}: ${stderr}`
+      safeCode === 'runtime_unavailable' ? 'runtime_unavailable' : 'non_zero_exit',
+      safeCode,
+      safeCode
     );
   }
 
   let parsed: CliEnvelope<unknown>;
   try {
     parsed = safeJsonParse<CliEnvelope<unknown>>(res.stdout, MAX_CLI_OUTPUT_BYTES);
-  } catch (err) {
-    throw new OrcaCliError(
-      'json_error',
-      `Failed to parse CLI JSON: ${err instanceof Error ? err.message : 'invalid json'}`
-    );
+  } catch {
+    throw new OrcaCliError('json_error', 'cli_unavailable', 'cli_unavailable');
   }
 
   if (!parsed || typeof parsed !== 'object') {
-    throw new OrcaCliError('json_error', 'CLI returned non-object envelope');
+    throw new OrcaCliError('json_error', 'cli_unavailable', 'cli_unavailable');
   }
 
-  if (!parsed.ok && parsed.error) {
-    const code = String(parsed.error.code ?? '');
-    const msg = String(parsed.error.message ?? '');
-    if (code === 'runtime_unavailable' || msg.includes('not reachable')) {
-      throw new OrcaCliError('runtime_unavailable', msg || 'Orca runtime unavailable');
-    }
-    throw new OrcaCliError('non_zero_exit', `${code}: ${msg}`);
+  if (!parsed.ok) {
+    const safeCode = classifyRawWriteError(
+      context,
+      parsed.error?.code ? String(parsed.error.code) : undefined,
+      parsed.error?.message ? String(parsed.error.message) : undefined
+    );
+    throw new OrcaCliError(
+      safeCode === 'runtime_unavailable' ? 'runtime_unavailable' : 'non_zero_exit',
+      safeCode,
+      safeCode
+    );
   }
 
   return parsed;
 }
 
 export async function sendQuickBotMessage(
-  botName: string,
+  sessionId: string,
   message: string,
   options?: CliWriteOptions
 ): Promise<CliEnvelope<unknown>> {
-  const args = buildQuickSendArgs(botName, message);
-  return runWriteEnvelope(args, options);
+  const args = buildQuickSendArgs(sessionId, message);
+  return runWriteEnvelope(args, options, 'agent_send');
 }
 
 export async function replyNeedsOwnerItem(
-  botName: string,
+  sessionId: string,
   itemNumber: number,
-  answerText: string,
+  answer: string,
   options?: CliWriteOptions
 ): Promise<CliEnvelope<unknown>> {
-  const args = buildItemReplyArgs(botName, itemNumber, answerText);
-  return runWriteEnvelope(args, options);
+  const args = buildItemReplyArgs(sessionId, itemNumber, answer);
+  return runWriteEnvelope(args, options, 'agent_send');
+}
+
+export async function openBotChat(
+  chatId: string,
+  botName: string,
+  options?: CliWriteOptions
+): Promise<CliEnvelope<unknown>> {
+  const args = buildOpenBotChatArgs(chatId, botName);
+  return runWriteEnvelope(args, options, 'chat_open');
 }

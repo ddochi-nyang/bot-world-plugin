@@ -67,7 +67,7 @@ import {
   validateCustomAssetDataUrl,
 } from '../shared/creator-studio.ts';
 import { type DemoOfficeSession, createDemoOfficeSession } from '../shared/demo-office.ts';
-import { clearChildren, el } from '../shared/dom.ts';
+import { clearChildren, copyTextToClipboard, el } from '../shared/dom.ts';
 import {
   STATUS_FILTER_PRESETS,
   type StatusFilterPreset,
@@ -97,7 +97,12 @@ import { computeStuckAlerts, stuckAlertByBotMap } from '../shared/watchdog.ts';
 import { OwnerAvatarController, type OwnerInteractionAction } from '../shared/owner-avatar.ts';
 import { PetTerrariumRenderer } from '../shared/pet-terrarium.ts';
 import { capturePhotoCard } from '../shared/photo-card.ts';
-import { QuickSendBar } from '../shared/quick-send.ts';
+import {
+  QuickSendBar,
+  localizeDeliveryErrorReason,
+  resolveItemReplyResponseOutcome,
+  resolveQuickSendResponseOutcome,
+} from '../shared/quick-send.ts';
 import {
   mapKeyToShortcutAction,
   nextAtmosphereMode,
@@ -1675,36 +1680,6 @@ async function copyReportMarkdown(text: string, target: 'report' | 'standup' = '
   }
 }
 
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  let ok = false;
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      ok = true;
-    }
-  } catch {
-    ok = false;
-  }
-  if (!ok && typeof document !== 'undefined' && typeof document.execCommand === 'function') {
-    let ta: HTMLTextAreaElement | null = null;
-    try {
-      ta = document.createElement('textarea');
-      ta.value = text;
-      ta.className = 'bw-sr-only';
-      document.body.appendChild(ta);
-      ta.select();
-      ok = document.execCommand('copy');
-    } catch {
-      ok = false;
-    } finally {
-      if (ta && ta.parentNode) {
-        document.body.removeChild(ta);
-      }
-    }
-  }
-  return ok;
-}
-
 function renderReportModal(): void {
   if (!state.reportOpen) {
     clearChildren(reportBackdrop);
@@ -3123,23 +3098,37 @@ async function handleQuickSend(botId: string, message: string): Promise<void> {
   renderUi();
   try {
     const res = await orca.plugin.request('botWorld.sendQuickMessage', { botId, message });
-    if (res.ok) {
+    const snap = state.payload.snapshot;
+    const outcome = await resolveQuickSendResponseOutcome({
+      response: res,
+      botId,
+      snapshot: snap,
+      locale,
+      redactMode,
+      message,
+      copyText: copyTextToClipboard,
+    });
+    if (outcome.clearInput) {
       quickSendBar.clearInput();
-      const snap = state.payload.snapshot;
+    }
+    if (outcome.launchCourier) {
       liveMotion.launchQuickMessageCourier(botId, snap, theme, message, redactMode, undefined, locale);
       petRenderer.engine.dropQuickMessageLetter(botId, locale);
       soundscape.playCue('handoff', { suppressed: false });
-      const targetDisplay = redactMode
-        ? getBotRedactedAlias(botId, snap, locale)
-        : scrubAll(res.botName);
-      showStageToast(s.quickSendSentToast(targetDisplay));
+    }
+    showStageToast(outcome.toastMessage);
+    if (outcome.shouldRefresh) {
       const fresh = await orca.plugin.request('botWorld.getState', { locale: getHostLocale() });
       applyIncomingPayload(fresh);
-    } else {
-      showStageToast(s.quickSendFailedToast(res.error));
     }
   } catch {
-    showStageToast(s.quickSendFailedToast('request failed'));
+    const reason = localizeDeliveryErrorReason({
+      code: 'request_failed',
+      locale,
+      redactMode,
+      kind: 'quick_send',
+    });
+    showStageToast(s.quickSendFailedToast(reason));
   } finally {
     quickSending = false;
     renderUi();
@@ -3201,23 +3190,41 @@ async function handleReplyNeedsOwnerItem(
       itemNumber,
       answerText,
     });
-    if (res.ok) {
-      needsYouDrafts.delete(`${botId}:${itemNumber}`);
-      const snap = state.payload.snapshot;
+    const snap = state.payload.snapshot;
+    const outcome = await resolveItemReplyResponseOutcome({
+      response: res,
+      botId,
+      itemNumber,
+      snapshot: snap,
+      locale,
+      redactMode,
+      answerText,
+      copyText: copyTextToClipboard,
+    });
+    const itemKey = `${botId}:${itemNumber}`;
+    if (outcome.clearDraft) {
+      needsYouDrafts.delete(itemKey);
+    } else if (outcome.preserveTextForDraft && !needsYouDrafts.has(itemKey)) {
+      setNeedsYouDraft(itemKey, outcome.preserveTextForDraft);
+    }
+    if (outcome.launchCourier) {
       liveMotion.launchQuickMessageCourier(botId, snap, theme, answerText, redactMode, undefined, locale);
       petRenderer.engine.dropQuickMessageLetter(botId, locale);
       soundscape.playCue('handoff', { suppressed: false });
-      const targetDisplay = redactMode
-        ? getBotRedactedAlias(botId, snap, locale)
-        : scrubAll(res.botName);
-      showStageToast(s.needsYouReplySentToast(targetDisplay, itemNumber));
+    }
+    showStageToast(outcome.toastMessage);
+    if (outcome.shouldRefresh) {
       const fresh = await orca.plugin.request('botWorld.getState', { locale: getHostLocale() });
       applyIncomingPayload(fresh);
-    } else {
-      showStageToast(s.needsYouReplyFailedToast(res.error));
     }
   } catch {
-    showStageToast(s.needsYouReplyFailedToast('request failed'));
+    const reason = localizeDeliveryErrorReason({
+      code: 'request_failed',
+      locale,
+      redactMode,
+      kind: 'needs_you',
+    });
+    showStageToast(s.needsYouReplyFailedToast(reason));
   } finally {
     replyingItemKey = null;
     renderUi();

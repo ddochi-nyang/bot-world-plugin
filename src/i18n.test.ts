@@ -1,5 +1,6 @@
 import { assert, describe, mockHost, mountWorker, test } from 'orca/testing';
 import {
+  UI_STRINGS,
   effectiveLocale,
   formatTimeHms,
   getHostLocale,
@@ -9,6 +10,7 @@ import {
   resolveUiLocale,
   tStrings,
 } from '../shared/i18n.ts';
+import { localizeDeliveryErrorReason } from '../shared/quick-send.ts';
 import {
   deskPosition,
   getCharacterSpecs,
@@ -978,6 +980,70 @@ describe('i18n localization across English and Korean', () => {
           );
         }
       }
+    }
+  });
+
+  test('Quick Send / Needs You fallback & error i18n keys match EN/KO symmetry and avoid Korean literal-translation verbs', () => {
+    const enKeys = Object.keys(UI_STRINGS.en).sort();
+    const koKeys = Object.keys(UI_STRINGS.ko).sort();
+    assert.deepEqual(enKeys, koKeys);
+
+    // Known error codes localize cleanly in EN & KO instead of showing raw codes
+    for (const code of [
+      'no_active_sender_terminal',
+      'agent_send_unsupported',
+      'no_chat_session',
+      'agent_unknown',
+      'terminal_agent_refused',
+      'chat_open_failed',
+      'timeout',
+      'cli_unavailable',
+      'request_failed',
+    ]) {
+      const enMsg = localizeDeliveryErrorReason({ code, locale: 'en', redactMode: false });
+      const koMsg = localizeDeliveryErrorReason({ code, locale: 'ko', redactMode: false });
+      assert.ok(enMsg.length > 0 && !enMsg.includes(code), `EN message should localize ${code}: ${enMsg}`);
+      assert.ok(koMsg.length > 0 && !koMsg.includes(code), `KO message should localize ${code}: ${koMsg}`);
+    }
+
+    // Redact Mode suppresses raw error text & paths
+    const redactedKo = localizeDeliveryErrorReason({
+      code: 'cli_error',
+      error: 'Ops Lead failed at /Users/tester/.orca/bots/ops',
+      locale: 'ko',
+      redactMode: true,
+    });
+    assert.equal(redactedKo, UI_STRINGS.ko.deliveryErrorGeneric);
+    assert.ok(!redactedKo.includes('Ops Lead'));
+    assert.ok(!redactedKo.includes('/Users/'));
+
+    // Forbidden Korean literal-translation patterns must be 0 across new/updated Quick Send & delivery strings
+    const forbiddenKoRe =
+      /닫|열[린려릴었리어면고지게]|연다|닿|흐[르른]|흘[려린러렀]|이음매|깔려 있|통로|걸려 있|장면|씨앗|위에 올라|비켜 [가주]|긁어[오와]|끼어들|걷어내|회선|재배선|레버|지렛대|표면|얹|사다리|궤적|절벽|렌즈|밀어 ?넣|쥐고 있|허용 창|시간창|창/;
+    const koSamples = [
+      UI_STRINGS.ko.quickSendFallbackFocusedToast('봇 #1'),
+      UI_STRINGS.ko.quickSendFallbackCopyOnlyToast('봇 #1'),
+      UI_STRINGS.ko.quickSendFallbackManualToast('봇 #1'),
+      UI_STRINGS.ko.needsYouFallbackFocusedToast('봇 #1', 14),
+      UI_STRINGS.ko.needsYouFallbackCopyOnlyToast('봇 #1', 14),
+      UI_STRINGS.ko.needsYouFallbackManualToast('봇 #1', 14),
+      UI_STRINGS.ko.deliveryErrorNoActiveSenderTerminal,
+      UI_STRINGS.ko.deliveryErrorAgentSendUnsupported,
+      UI_STRINGS.ko.deliveryErrorNoChatSession,
+      UI_STRINGS.ko.deliveryErrorAgentUnknown,
+      UI_STRINGS.ko.deliveryErrorTerminalAgentRefused,
+      UI_STRINGS.ko.deliveryErrorChatOpenFailed,
+      UI_STRINGS.ko.deliveryErrorTimeout,
+      UI_STRINGS.ko.deliveryErrorCliUnavailable,
+      UI_STRINGS.ko.deliveryErrorRequestFailed,
+      UI_STRINGS.ko.deliveryErrorGeneric,
+    ];
+    for (const sample of koSamples) {
+      assert.equal(
+        forbiddenKoRe.test(sample),
+        false,
+        `Forbidden literal-translation pattern found in Korean string: ${sample}`
+      );
     }
   });
 });

@@ -792,6 +792,7 @@ export type BotState = {
   currentTool: string | null;
   lastActivityAt: number | null;
   homeChatId: string | null;
+  terminalHandle?: string | null;
   needsYouCount: number;
   activeWorkerCount: number;
 };
@@ -848,6 +849,7 @@ export type BotItemState = {
   number: number;
   ownerBotId: string;
   ownerBotName: string;
+  chatId?: string;
   title: string;
   status: string;
   version: number;
@@ -1048,6 +1050,20 @@ export type DailyTrendPoint = {
   collaborations: number;
 };
 
+export type DeliveryMode = 'direct' | 'fallback_chat_copy' | 'demo';
+
+export type SafeDeliveryFailureCode =
+  | 'agent_send_unsupported'
+  | 'agent_unknown'
+  | 'terminal_agent_refused'
+  | 'no_chat_session'
+  | 'chat_open_failed'
+  | 'timeout'
+  | 'cli_unavailable'
+  | 'runtime_unavailable'
+  | 'invalid_argument'
+  | 'delivery_failed';
+
 export type QuickSendErrorCode =
   | 'disabled'
   | 'unknown_bot'
@@ -1056,13 +1072,30 @@ export type QuickSendErrorCode =
   | 'cli_error';
 
 export type QuickSendResponse =
-  | { ok: true; botId: string; botName: string }
+  | {
+      ok: true;
+      botId: string;
+      botName: string;
+      deliveryMode?: DeliveryMode;
+      chatFocused?: boolean;
+      clipboardText?: string;
+      fallbackReason?: string;
+    }
   | { ok: false; code: QuickSendErrorCode; error: string };
 
 export type ItemReplyErrorCode = QuickSendErrorCode | 'unknown_item';
 
 export type ItemReplyResponse =
-  | { ok: true; botId: string; botName: string; itemNumber: number }
+  | {
+      ok: true;
+      botId: string;
+      botName: string;
+      itemNumber: number;
+      deliveryMode?: DeliveryMode;
+      chatFocused?: boolean;
+      clipboardText?: string;
+      fallbackReason?: string;
+    }
   | { ok: false; code: ItemReplyErrorCode; error: string };
 
 export type StuckAlert = {

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { assert, describe, test } from 'orca/testing';
+import { assert, describe, mockHost, mountWorker, test } from 'orca/testing';
 import {
   DEFAULT_BOTWORLD_DOCUMENT,
   MAX_BOTWORLD_DOC_BYTES,
@@ -9,6 +9,15 @@ import {
   stripDangerousKeys,
   validateBotWorldDocument,
 } from './types.ts';
+import {
+  OrcaCliError,
+  type OrcaClient,
+  assertAllowedSubcommand,
+  buildItemReplyArgs,
+  buildOpenBotChatArgs,
+  buildQuickSendArgs,
+} from './orca-cli.ts';
+import { BotWorldWorkerController } from './worker.ts';
 import { encodeBotWorldContent, mergeBotWorldDocuments } from '../editor/doc-sync.ts';
 import { getThemeConfig, resolveCharacterSpritePath, resolveThemeAssetPath } from '../shared/assets-catalog.ts';
 import { ReplayController } from '../shared/motion.ts';
@@ -206,5 +215,93 @@ describe('Prototype pollution, document validation, and static XSS checks', () =
       replay.motion.step(0.2, replay.snapshot, theme);
     }
     assert.equal(replay.motion.hasActiveAnimations(), false);
+  });
+
+  test('Quick Send / Needs You keep read-only allowlist strict, block flag injection, and never persist message bodies to storage', async () => {
+    assert.throws(
+      () => assertAllowedSubcommand(buildQuickSendArgs('chat-1', 'hello')),
+      (err: unknown) => err instanceof OrcaCliError && err.code === 'disallowed_command'
+    );
+    assert.throws(
+      () => assertAllowedSubcommand(buildItemReplyArgs('chat-1', 1, 'ok')),
+      (err: unknown) => err instanceof OrcaCliError && err.code === 'disallowed_command'
+    );
+    assert.throws(
+      () => assertAllowedSubcommand(buildOpenBotChatArgs('chat-1', 'Ops Lead')),
+      (err: unknown) => err instanceof OrcaCliError && err.code === 'disallowed_command'
+    );
+
+    assert.throws(() => buildQuickSendArgs('chat-1;rm', 'hi'), OrcaCliError);
+    assert.throws(() => buildQuickSendArgs('-flag', 'hi'), OrcaCliError);
+    assert.throws(() => buildOpenBotChatArgs('chat-1', '-evil'), OrcaCliError);
+
+    const secretMessage = 'SECRET_QUICK_BODY_DO_NOT_STORE';
+    const host = mockHost({
+      settings: { defaultTheme: 'startup_office', redactMode: false, pollIntervalSec: 5, allowQuickSend: true },
+    });
+    const mockClient: OrcaClient = {
+      isStopped: () => false,
+      status: async () => ({ ok: true, result: { runtime: { state: 'ready', reachable: true, runtimeId: 'rt-sec' } } }),
+      botList: async () => ({
+        ok: true,
+        result: { bots: [{ id: 'b1', name: 'Ops', agent: 'claude', paused: false }] },
+      }),
+      botChats: async () => ({
+        ok: true,
+        result: { bot: 'Ops', chats: [{ id: 'chat-1', title: 'Home', home: true, lastActivityAt: 1000 }] },
+      }),
+      botItemList: async () => ({
+        ok: true,
+        result: {
+          botId: 'b1',
+          botName: 'Ops',
+          items: [{ uid: 'u1', number: 1, title: 'Confirm', status: 'needs_you', version: 1, chat: { id: 'chat-item-1' } }],
+        },
+      }),
+      worktreePs: async () => ({ ok: true, result: { worktrees: [] } }),
+      orchestrationInbox: async () => ({ ok: true, result: { messages: [] } }),
+      orchestrationWorkerList: async () => ({ ok: true, result: { workers: [] } }),
+      orchestrationRunList: async () => ({ ok: true, result: { runs: [] } }),
+      automationsList: async () => ({ ok: true, result: { automations: [] } }),
+      automationsRuns: async () => ({ ok: true, result: { runs: [] } }),
+    };
+
+    let controller!: BotWorldWorkerController;
+    const worker = await mountWorker(
+      {
+        default: async (orca) => {
+          controller = new BotWorldWorkerController(orca, mockClient, {
+            quickSend: async () => ({ ok: false, error: { code: 'agent_send_unsupported', message: 'unsupported' } }),
+            replyNeedsOwnerItem: async () => ({ ok: true, result: { sent: true } }),
+            openBotChat: async () => ({ ok: true, result: { focused: true } }),
+          });
+          await controller.init({ disableAutoLoop: true });
+          await controller.runPollTick(true);
+        },
+        deactivate: async () => controller.dispose(),
+      },
+      { host }
+    );
+
+    try {
+      const qsRes = await worker.request('botWorld.sendQuickMessage', { botId: 'b1', message: secretMessage });
+      assert.equal(qsRes.ok, true);
+      if (qsRes.ok) {
+        assert.equal(qsRes.deliveryMode, 'fallback_chat_copy');
+        assert.equal(qsRes.clipboardText, secretMessage);
+      }
+
+      const replyRes = await worker.request('botWorld.replyNeedsOwnerItem', {
+        botId: 'b1',
+        itemNumber: 1,
+        answerText: secretMessage,
+      });
+      assert.equal(replyRes.ok, true);
+
+      const stored = JSON.stringify(host.data().storage);
+      assert.equal(stored.includes(secretMessage), false);
+    } finally {
+      await worker.deactivate();
+    }
   });
 });

@@ -10,11 +10,14 @@ import {
   PocketPetEngine,
   formatPetToolLabel,
 } from '../shared/pet-terrarium.ts';
+import { resolveQuickSendResponseOutcome } from '../shared/quick-send.ts';
 import { mapKeyToShortcutAction, renderShortcutsModal, shouldIgnoreShortcutEvent } from '../shared/shortcuts.ts';
 import {
   OrcaCliError,
   assertAllowedSubcommand,
+  buildOpenBotChatArgs,
   buildQuickSendArgs,
+  openBotChat,
   sendQuickBotMessage,
   validateQuickMessageBody,
 } from './orca-cli.ts';
@@ -144,11 +147,59 @@ function createWorkerMockClient(snap: WorldSnapshot): OrcaClient {
         })),
       },
     }),
-    botChats: async () => ({ ok: true, result: { chats: [] } }),
+    botChats: async (botName) => {
+      const bot = Object.values(snap.bots).find((b) => b.name === botName);
+      return {
+        ok: true,
+        result: {
+          bot: botName,
+          chats: bot?.homeChatId
+            ? [{ id: bot.homeChatId, title: 'Home', home: true, lastActivityAt: snap.capturedAt }]
+            : [],
+        },
+      };
+    },
     botItemList: async () => ({ ok: true, result: { items: [] } }),
-    worktreePs: async () => ({ ok: true, result: { worktrees: [] } }),
+    worktreePs: async () => ({
+      ok: true,
+      result: {
+        worktrees: Object.values(snap.workers).map((w) => ({
+          worktreeId: w.worktreeId,
+          bot: w.parentBotName,
+          botHome: false,
+          agents: [
+            {
+              address: w.terminalHandle,
+              state: w.activity,
+              toolName: w.toolName,
+              taskTitle: w.taskTitle,
+              updatedAt: w.updatedAt,
+            },
+          ],
+        })),
+      },
+    }),
     orchestrationInbox: async () => ({ ok: true, result: { messages: [] } }),
-    orchestrationWorkerList: async () => ({ ok: true, result: { workers: [] } }),
+    orchestrationWorkerList: async () => ({
+      ok: true,
+      result: {
+        workers: Object.values(snap.workers).map((w) => ({
+          dispatchId: w.dispatchId,
+          taskId: w.taskId,
+          runId: w.runId,
+          workerState: w.workerState,
+          dispatchStatus: w.dispatchStatus,
+          terminalState: w.terminalState,
+          agentTerminalHandle: w.terminalHandle,
+          resource: { worktreeId: w.worktreeId, terminalHandle: w.terminalHandle },
+          projection: {
+            provider: { id: w.provider, model: w.model },
+            liveness: { verdict: w.liveness.toLowerCase(), observedAt: w.updatedAt },
+            stage: { activity: w.activity },
+          },
+        })),
+      },
+    }),
     orchestrationRunList: async () => ({ ok: true, result: { runs: [] } }),
     automationsList: async () => ({ ok: true, result: { automations: [] } }),
     automationsRuns: async () => ({ ok: true, result: { runs: [] } }),
@@ -222,35 +273,59 @@ describe('Bot World v0.7.0 — Pocket Pet & Interaction', () => {
   });
 
   test('buildQuickSendArgs & sendQuickBotMessage validate strictly while assertAllowedSubcommand remains read-only', async () => {
-    // Read-only allowlist MUST still reject orchestration send
+    // Read-only allowlist MUST still reject agent send, bot chats open, and orchestration send
     assert.throws(
       () => assertAllowedSubcommand(['orchestration', 'send', '--to', 'bot:Ops Lead', '--body', 'hi']),
       (err: unknown) => err instanceof OrcaCliError && err.code === 'disallowed_command'
     );
+    assert.throws(
+      () => assertAllowedSubcommand(['agent', 'send', '--id', 'orca_session_id:chat-work', '--text=hi', '--json']),
+      (err: unknown) => err instanceof OrcaCliError && err.code === 'disallowed_command'
+    );
+    assert.throws(
+      () => assertAllowedSubcommand(['bot', 'chats', 'open', 'chat-work', '--bot', 'Ops Lead', '--focus', '--json']),
+      (err: unknown) => err instanceof OrcaCliError && err.code === 'disallowed_command'
+    );
 
-    const args = buildQuickSendArgs('Ops Lead', 'Check PR\r\nPlease\tverify');
+    const args = buildQuickSendArgs('chat:orca_session_id:chat-work', 'Check PR\r\nPlease\tverify');
     assert.deepEqual(args, [
-      'orchestration',
+      'agent',
       'send',
-      '--to',
-      'bot:Ops Lead',
-      '--subject',
-      'Bot World Quick Message',
-      '--body',
-      'Check PR\nPlease verify',
+      '--id',
+      'orca_session_id:chat-work',
+      '--text=Check PR\nPlease verify',
+      '--json',
+    ]);
+    assert.deepEqual(buildQuickSendArgs('chat-work', '--now'), [
+      'agent',
+      'send',
+      '--id',
+      'orca_session_id:chat-work',
+      '--text=--now',
+      '--json',
+    ]);
+    assert.deepEqual(buildOpenBotChatArgs('chat:chat-work', 'Ops Lead'), [
+      'bot',
+      'chats',
+      'open',
+      'chat-work',
+      '--bot',
+      'Ops Lead',
+      '--focus',
       '--json',
     ]);
 
-    // Reject empty, >500 chars, control chars, NUL, and bad bot names
+    // Reject empty, >500 chars, control chars, NUL, and bad session/bot names
     assert.throws(() => validateQuickMessageBody('   '), (e: unknown) => e instanceof OrcaCliError);
     assert.throws(() => validateQuickMessageBody('a'.repeat(501)), (e: unknown) => e instanceof OrcaCliError);
     assert.throws(() => validateQuickMessageBody('hello\x00world'), (e: unknown) => e instanceof OrcaCliError);
     assert.throws(() => validateQuickMessageBody('hello\x1bworld'), (e: unknown) => e instanceof OrcaCliError);
     assert.throws(() => buildQuickSendArgs('-evil', 'hello'), (e: unknown) => e instanceof OrcaCliError);
-    assert.throws(() => buildQuickSendArgs('bot;rm', 'hello'), (e: unknown) => e instanceof OrcaCliError);
+    assert.throws(() => buildQuickSendArgs('chat;rm', 'hello'), (e: unknown) => e instanceof OrcaCliError);
+    assert.throws(() => buildOpenBotChatArgs('chat-work', '-evil'), (e: unknown) => e instanceof OrcaCliError);
 
     let capturedArgs: readonly string[] = [];
-    const envelope = await sendQuickBotMessage('Ops Lead', 'Run tests', {
+    const envelope = await sendQuickBotMessage('chat-work', 'Run tests', {
       runner: async (_bin, a) => {
         capturedArgs = a;
         return { stdout: JSON.stringify({ ok: true, result: { id: 'msg-1' } }), stderr: '', exitCode: 0 };
@@ -258,14 +333,30 @@ describe('Bot World v0.7.0 — Pocket Pet & Interaction', () => {
     });
     assert.equal(envelope.ok, true);
     assert.deepEqual(capturedArgs, [
-      'orchestration',
+      'agent',
       'send',
-      '--to',
-      'bot:Ops Lead',
-      '--subject',
-      'Bot World Quick Message',
-      '--body',
-      'Run tests',
+      '--id',
+      'orca_session_id:chat-work',
+      '--text=Run tests',
+      '--json',
+    ]);
+
+    let capturedOpenArgs: readonly string[] = [];
+    const openEnv = await openBotChat('chat:chat-work', 'Ops Lead', {
+      runner: async (_bin, a) => {
+        capturedOpenArgs = a;
+        return { stdout: JSON.stringify({ ok: true, result: { focused: true } }), stderr: '', exitCode: 0 };
+      },
+    });
+    assert.equal(openEnv.ok, true);
+    assert.deepEqual(capturedOpenArgs, [
+      'bot',
+      'chats',
+      'open',
+      'chat-work',
+      '--bot',
+      'Ops Lead',
+      '--focus',
       '--json',
     ]);
   });
@@ -274,7 +365,10 @@ describe('Bot World v0.7.0 — Pocket Pet & Interaction', () => {
     const snap = makePetSnapshot();
     const client = createWorkerMockClient(snap);
     let clockMs = 10_000;
-    const sentCalls: Array<{ botName: string; message: string }> = [];
+    const sentCalls: Array<{ sessionId: string; message: string }> = [];
+    const openCalls: Array<{ chatId: string; botName: string }> = [];
+    let quickSendMode: 'ok' | 'unsupported' | 'unknown' = 'ok';
+    let openChatShouldFail = false;
 
     const host = mockHost({
       settings: {
@@ -298,9 +392,22 @@ describe('Bot World v0.7.0 — Pocket Pet & Interaction', () => {
           workerOrca = orca;
           controller = new BotWorldWorkerController(orca, client, {
             nowMs: () => clockMs,
-            quickSend: async (botName, message) => {
-              sentCalls.push({ botName, message });
+            quickSend: async (sessionId, message) => {
+              sentCalls.push({ sessionId, message });
+              if (quickSendMode === 'unsupported') {
+                throw new OrcaCliError('non_zero_exit', 'agent_send_unsupported', 'agent_send_unsupported');
+              }
+              if (quickSendMode === 'unknown') {
+                throw new OrcaCliError('non_zero_exit', 'agent_unknown', 'agent_unknown');
+              }
               return { ok: true, result: { sent: true } };
+            },
+            openBotChat: async (chatId, botName) => {
+              openCalls.push({ chatId, botName });
+              if (openChatShouldFail) {
+                throw new OrcaCliError('non_zero_exit', 'chat_open_failed', 'chat_open_failed');
+              }
+              return { ok: true, result: { focused: true } };
             },
           });
           await controller.init({ disableAutoLoop: true });
@@ -351,13 +458,18 @@ describe('Bot World v0.7.0 — Pocket Pet & Interaction', () => {
       assert.equal(badMsgRes.ok, false);
       if (!badMsgRes.ok) assert.equal(badMsgRes.code, 'invalid_params');
 
-      // 4. Valid opt-in send succeeds, then 2s cooldown blocks immediate repeat, succeeds after 2s
+      // 4. Direct orca agent send succeeds, then 2s cooldown blocks immediate repeat, succeeds after 2s
       const okRes = await worker.request('botWorld.sendQuickMessage', {
         botId: 'bot-work',
         message: 'Status check',
       });
-      assert.deepEqual(okRes, { ok: true, botId: 'bot-work', botName: 'Ops Lead' });
-      assert.deepEqual(sentCalls, [{ botName: 'Ops Lead', message: 'Status check' }]);
+      assert.deepEqual(okRes, {
+        ok: true,
+        botId: 'bot-work',
+        botName: 'Ops Lead',
+        deliveryMode: 'direct',
+      });
+      assert.deepEqual(sentCalls, [{ sessionId: 'orca_session_id:chat-work', message: 'Status check' }]);
 
       clockMs += 500;
       const rateRes = await worker.request('botWorld.sendQuickMessage', {
@@ -375,6 +487,61 @@ describe('Bot World v0.7.0 — Pocket Pet & Interaction', () => {
       });
       assert.equal(afterCooldown.ok, true);
       assert.equal(sentCalls.length, 2);
+
+      // 4b. When agent send fails (unsupported / agent_unknown), falls back to bot chats open + fallback_chat_copy
+      clockMs += 2_500;
+      quickSendMode = 'unsupported';
+      const fallbackOpened = await worker.request('botWorld.sendQuickMessage', {
+        botId: 'bot-work',
+        message: 'Fallback message',
+      });
+      assert.deepEqual(fallbackOpened, {
+        ok: true,
+        botId: 'bot-work',
+        botName: 'Ops Lead',
+        deliveryMode: 'fallback_chat_copy',
+        chatFocused: true,
+        clipboardText: 'Fallback message',
+        fallbackReason: 'agent_send_unsupported',
+      });
+      assert.deepEqual(openCalls, [{ chatId: 'chat-work', botName: 'Ops Lead' }]);
+
+      // 4c. When bot chats open fails and Host API is unavailable/false, falls back with chatFocused: false
+      clockMs += 2_500;
+      quickSendMode = 'unknown';
+      openChatShouldFail = true;
+      host.respond('terminal.focus', () => ({ focused: false }));
+      host.respond('workspace.open', () => {
+        throw hostError('action_failed', 'workspace unavailable');
+      });
+      const fallbackCopyOnly = await worker.request('botWorld.sendQuickMessage', {
+        botId: 'bot-work',
+        message: 'Copy only message',
+      });
+      assert.deepEqual(fallbackCopyOnly, {
+        ok: true,
+        botId: 'bot-work',
+        botName: 'Ops Lead',
+        deliveryMode: 'fallback_chat_copy',
+        chatFocused: false,
+        clipboardText: 'Copy only message',
+        fallbackReason: 'agent_unknown',
+      });
+
+      // 4d. When bot chats open fails and Host API terminal.focus succeeds, chatFocused: true
+      clockMs += 2_500;
+      host.respond('terminal.focus', () => ({ focused: true }));
+      host.respond('workspace.open', () => ({ opened: true }));
+      const fallbackHostFocused = await worker.request('botWorld.sendQuickMessage', {
+        botId: 'bot-work',
+        message: 'Host focused message',
+      });
+      assert.equal(fallbackHostFocused.ok, true);
+      if (fallbackHostFocused.ok) {
+        assert.equal(fallbackHostFocused.deliveryMode, 'fallback_chat_copy');
+        assert.equal(fallbackHostFocused.chatFocused, true);
+        assert.equal(fallbackHostFocused.clipboardText, 'Host focused message');
+      }
 
       // 5. Teleport RPCs succeed and reject invalid IDs
       const termOk = await worker.request('botWorld.focusTerminal', { terminalId: 'term_worker_99' });
@@ -404,6 +571,81 @@ describe('Bot World v0.7.0 — Pocket Pet & Interaction', () => {
     }
   });
 
+  test('resolveQuickSendResponseOutcome handles direct, fallback copy success/failure, and Redact Mode safety', async () => {
+    const snap = makePetSnapshot();
+    const directOut = await resolveQuickSendResponseOutcome({
+      response: { ok: true, botId: 'bot-work', botName: 'Ops Lead', deliveryMode: 'direct' },
+      botId: 'bot-work',
+      snapshot: snap,
+      locale: 'en',
+      redactMode: false,
+      message: 'Status',
+      copyText: async () => true,
+    });
+    assert.equal(directOut.clearInput, true);
+    assert.equal(directOut.launchCourier, true);
+    assert.equal(directOut.shouldRefresh, true);
+
+    const focusedOut = await resolveQuickSendResponseOutcome({
+      response: {
+        ok: true,
+        botId: 'bot-work',
+        botName: 'Ops Lead',
+        deliveryMode: 'fallback_chat_copy',
+        chatFocused: true,
+        clipboardText: 'Status',
+        fallbackReason: 'agent_send_unsupported',
+      },
+      botId: 'bot-work',
+      snapshot: snap,
+      locale: 'ko',
+      redactMode: false,
+      message: 'Status',
+      copyText: async () => true,
+    });
+    assert.equal(focusedOut.clearInput, true);
+    assert.equal(focusedOut.launchCourier, false);
+    assert.ok(focusedOut.toastMessage.includes('봇 채팅 탭으로 이동'));
+    assert.ok(focusedOut.toastMessage.includes('붙여넣어 전송'));
+
+    const copyFailOut = await resolveQuickSendResponseOutcome({
+      response: {
+        ok: true,
+        botId: 'bot-work',
+        botName: 'Ops Lead',
+        deliveryMode: 'fallback_chat_copy',
+        chatFocused: false,
+        clipboardText: 'Keep me!',
+        fallbackReason: 'no_chat_session',
+      },
+      botId: 'bot-work',
+      snapshot: snap,
+      locale: 'en',
+      redactMode: true,
+      message: 'Keep me!',
+      copyText: async () => false,
+    });
+    assert.equal(copyFailOut.clearInput, false);
+    assert.equal(copyFailOut.copiedToClipboard, false);
+    assert.ok(!copyFailOut.toastMessage.includes('Ops Lead'));
+    assert.ok(copyFailOut.toastMessage.includes('Bot #2'));
+
+    const redactedErr = await resolveQuickSendResponseOutcome({
+      response: {
+        ok: false,
+        code: 'cli_error',
+        error: 'Ops Lead failed at /Users/secret/path',
+      },
+      botId: 'bot-work',
+      snapshot: snap,
+      locale: 'ko',
+      redactMode: true,
+      message: 'x',
+    });
+    assert.ok(!redactedErr.toastMessage.includes('Ops Lead'));
+    assert.ok(!redactedErr.toastMessage.includes('/Users/'));
+  });
+
   test('G shortcut, type guards, Demo Quick Send, MotionDirector courier, and detail teleport buttons work', () => {
     assert.equal(isValidViewMode('office'), true);
     assert.equal(isValidViewMode('pet'), true);
@@ -425,6 +667,7 @@ describe('Bot World v0.7.0 — Pocket Pet & Interaction', () => {
     const demo = createDemoOfficeSession(1_700_070_000_000);
     const sent = demo.sendQuickMessage('demo-cost-guard', 'Check daily spend');
     assert.ok(sent !== null);
+    assert.equal(sent.deliveryMode, 'demo');
     const payload = demo.getPayload({
       themeId: 'startup_office',
       redactMode: false,

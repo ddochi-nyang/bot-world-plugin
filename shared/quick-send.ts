@@ -1,9 +1,248 @@
 import { scrubAll } from '../src/redact.ts';
-import { type UiLocale, type WorldSnapshot, isSafeKey } from '../src/types.ts';
-import { clearChildren, el } from './dom.ts';
+import {
+  type ItemReplyResponse,
+  type QuickSendResponse,
+  type UiLocale,
+  type WorldSnapshot,
+  isSafeKey,
+} from '../src/types.ts';
+import { clearChildren, copyTextToClipboard, el } from './dom.ts';
 import { getBotRedactedAlias, orderedSnapshotBotIds } from './filter.ts';
 import { tStrings } from './i18n.ts';
 import { clearTooltip, setTooltip } from './tooltip.ts';
+
+const ABS_PATH_RE = /(?:\/Users\/|\/home\/|\/var\/|\/tmp\/|\/Applications\/|[A-Za-z]:\\)\S+/g;
+const RAW_CODE_TOKEN_RE = /^[a-z][a-z0-9_]{2,}$/;
+
+export function localizeDeliveryErrorReason(options: {
+  code?: string;
+  error?: string;
+  locale: UiLocale;
+  redactMode: boolean;
+  kind?: 'quick_send' | 'needs_you';
+}): string {
+  const s = tStrings(options.locale);
+  const code = (options.code ?? '').trim().toLowerCase();
+  const rawErr = (options.error ?? '').trim();
+  const rawLower = rawErr.toLowerCase();
+
+  if (code === 'disabled') {
+    return options.kind === 'needs_you' ? s.needsYouReplyDisabledError : s.quickSendDisabledError;
+  }
+  if (code === 'rate_limited') return s.quickSendRateLimitedError;
+  if (code === 'unknown_bot') return s.quickSendUnknownBotError;
+  if (code === 'unknown_item') return s.needsYouUnknownItemError;
+  if (code === 'invalid_params') return s.quickSendInvalidError;
+
+  const combined = `${code} ${rawLower}`;
+  if (combined.includes('no_active_sender_terminal')) {
+    return s.deliveryErrorNoActiveSenderTerminal;
+  }
+  if (combined.includes('agent_send_unsupported')) {
+    return s.deliveryErrorAgentSendUnsupported;
+  }
+  if (combined.includes('no_chat_session')) {
+    return s.deliveryErrorNoChatSession;
+  }
+  if (combined.includes('agent_unknown')) {
+    return s.deliveryErrorAgentUnknown;
+  }
+  if (combined.includes('terminal_agent_refused')) {
+    return s.deliveryErrorTerminalAgentRefused;
+  }
+  if (combined.includes('chat_open_failed')) {
+    return s.deliveryErrorChatOpenFailed;
+  }
+  if (combined.includes('timeout')) {
+    return s.deliveryErrorTimeout;
+  }
+  if (combined.includes('cli_unavailable') || combined.includes('runtime_unavailable')) {
+    return s.deliveryErrorCliUnavailable;
+  }
+  if (combined.includes('request_failed') || combined === 'request failed') {
+    return s.deliveryErrorRequestFailed;
+  }
+
+  if (options.redactMode) {
+    return s.deliveryErrorGeneric;
+  }
+  if (rawErr.length === 0 || RAW_CODE_TOKEN_RE.test(rawErr)) {
+    return s.deliveryErrorGeneric;
+  }
+  const sanitized = scrubAll(rawErr).replace(ABS_PATH_RE, '[path]').trim();
+  if (sanitized.length === 0 || sanitized.includes('[path]')) {
+    return s.deliveryErrorGeneric;
+  }
+  return sanitized;
+}
+
+export type QuickSendOutcome = {
+  ok: boolean;
+  clearInput: boolean;
+  launchCourier: boolean;
+  shouldRefresh: boolean;
+  toastMessage: string;
+  copiedToClipboard: boolean;
+};
+
+export async function resolveQuickSendResponseOutcome(options: {
+  response: QuickSendResponse;
+  botId: string;
+  snapshot: WorldSnapshot;
+  locale: UiLocale;
+  redactMode: boolean;
+  message: string;
+  copyText?: (text: string) => Promise<boolean>;
+}): Promise<QuickSendOutcome> {
+  const s = tStrings(options.locale);
+  const res = options.response;
+  if (!res.ok) {
+    const reason = localizeDeliveryErrorReason({
+      code: res.code,
+      error: res.error,
+      locale: options.locale,
+      redactMode: options.redactMode,
+      kind: 'quick_send',
+    });
+    return {
+      ok: false,
+      clearInput: false,
+      launchCourier: false,
+      shouldRefresh: false,
+      toastMessage: s.quickSendFailedToast(reason),
+      copiedToClipboard: false,
+    };
+  }
+
+  const targetDisplay = options.redactMode
+    ? getBotRedactedAlias(options.botId, options.snapshot, options.locale)
+    : scrubAll(res.botName);
+
+  if (res.deliveryMode === 'fallback_chat_copy') {
+    const textToCopy =
+      typeof res.clipboardText === 'string' && res.clipboardText.length > 0
+        ? res.clipboardText
+        : options.message;
+    const copyFn = options.copyText ?? copyTextToClipboard;
+    const copied = await copyFn(textToCopy);
+    if (copied) {
+      return {
+        ok: true,
+        clearInput: true,
+        launchCourier: false,
+        shouldRefresh: false,
+        toastMessage: res.chatFocused
+          ? s.quickSendFallbackFocusedToast(targetDisplay)
+          : s.quickSendFallbackCopyOnlyToast(targetDisplay),
+        copiedToClipboard: true,
+      };
+    }
+    return {
+      ok: true,
+      clearInput: false,
+      launchCourier: false,
+      shouldRefresh: false,
+      toastMessage: s.quickSendFallbackManualToast(targetDisplay),
+      copiedToClipboard: false,
+    };
+  }
+
+  return {
+    ok: true,
+    clearInput: true,
+    launchCourier: true,
+    shouldRefresh: res.deliveryMode !== 'demo',
+    toastMessage: s.quickSendSentToast(targetDisplay),
+    copiedToClipboard: false,
+  };
+}
+
+export type ItemReplyOutcome = {
+  ok: boolean;
+  clearDraft: boolean;
+  preserveTextForDraft: string | null;
+  launchCourier: boolean;
+  shouldRefresh: boolean;
+  toastMessage: string;
+  copiedToClipboard: boolean;
+};
+
+export async function resolveItemReplyResponseOutcome(options: {
+  response: ItemReplyResponse;
+  botId: string;
+  itemNumber: number;
+  snapshot: WorldSnapshot;
+  locale: UiLocale;
+  redactMode: boolean;
+  answerText: string;
+  copyText?: (text: string) => Promise<boolean>;
+}): Promise<ItemReplyOutcome> {
+  const s = tStrings(options.locale);
+  const res = options.response;
+  if (!res.ok) {
+    const reason = localizeDeliveryErrorReason({
+      code: res.code,
+      error: res.error,
+      locale: options.locale,
+      redactMode: options.redactMode,
+      kind: 'needs_you',
+    });
+    return {
+      ok: false,
+      clearDraft: false,
+      preserveTextForDraft: null,
+      launchCourier: false,
+      shouldRefresh: false,
+      toastMessage: s.needsYouReplyFailedToast(reason),
+      copiedToClipboard: false,
+    };
+  }
+
+  const targetDisplay = options.redactMode
+    ? getBotRedactedAlias(options.botId, options.snapshot, options.locale)
+    : scrubAll(res.botName);
+
+  if (res.deliveryMode === 'fallback_chat_copy') {
+    const textToCopy =
+      typeof res.clipboardText === 'string' && res.clipboardText.length > 0
+        ? res.clipboardText
+        : `[Item #${options.itemNumber}] ${options.answerText}`;
+    const copyFn = options.copyText ?? copyTextToClipboard;
+    const copied = await copyFn(textToCopy);
+    if (copied) {
+      return {
+        ok: true,
+        clearDraft: true,
+        preserveTextForDraft: null,
+        launchCourier: false,
+        shouldRefresh: false,
+        toastMessage: res.chatFocused
+          ? s.needsYouFallbackFocusedToast(targetDisplay, options.itemNumber)
+          : s.needsYouFallbackCopyOnlyToast(targetDisplay, options.itemNumber),
+        copiedToClipboard: true,
+      };
+    }
+    return {
+      ok: true,
+      clearDraft: false,
+      preserveTextForDraft: options.redactMode ? null : textToCopy,
+      launchCourier: false,
+      shouldRefresh: false,
+      toastMessage: s.needsYouFallbackManualToast(targetDisplay, options.itemNumber),
+      copiedToClipboard: false,
+    };
+  }
+
+  return {
+    ok: true,
+    clearDraft: true,
+    preserveTextForDraft: null,
+    launchCourier: true,
+    shouldRefresh: res.deliveryMode !== 'demo',
+    toastMessage: s.needsYouReplySentToast(targetDisplay, options.itemNumber),
+    copiedToClipboard: false,
+  };
+}
 
 export type QuickSendBarState = {
   snapshot: WorldSnapshot;

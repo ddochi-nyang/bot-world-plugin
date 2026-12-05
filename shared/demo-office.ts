@@ -1495,7 +1495,7 @@ export class DemoOfficeSession {
     botId: string,
     message: string,
     nowMs: number = Date.now()
-  ): { botId: string; botName: string; event: WorldEvent } | null {
+  ): { botId: string; botName: string; deliveryMode: 'demo'; event: WorldEvent } | null {
     if (!isSafeKey(botId) || !Object.hasOwn(this.snapshot.bots, botId)) {
       return null;
     }
@@ -1533,7 +1533,7 @@ export class DemoOfficeSession {
       subject: clean.slice(0, 80),
     };
     this.pushEvent(ev, ts);
-    return { botId: bot.id, botName: bot.name, event: ev };
+    return { botId: bot.id, botName: bot.name, deliveryMode: 'demo', event: ev };
   }
 
   replyNeedsOwnerItem(
@@ -1541,7 +1541,7 @@ export class DemoOfficeSession {
     itemNumber: number,
     answerText: string,
     nowMs: number = Date.now()
-  ): { botId: string; botName: string; itemNumber: number; event: WorldEvent } | null {
+  ): { botId: string; botName: string; itemNumber: number; deliveryMode: 'demo'; event: WorldEvent } | null {
     if (!isSafeKey(botId) || !Object.hasOwn(this.snapshot.bots, botId)) {
       return null;
     }
@@ -1598,7 +1598,7 @@ export class DemoOfficeSession {
       subject: clean.slice(0, 80),
     };
     this.pushEvent(ev, ts);
-    return { botId: bot.id, botName: bot.name, itemNumber, event: ev };
+    return { botId: bot.id, botName: bot.name, itemNumber, deliveryMode: 'demo', event: ev };
   }
 
   receiveQuickMessageReply(
