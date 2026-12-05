@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "bot-world",
   "name": "Bot World",
-  "version": "1.0.0",
-  "description": "Virtual office & Pocket Pet visualizer for Orca bots and live sub-workers (read-only by default, opt-in Quick Send)",
+  "version": "1.1.0",
+  "description": "Virtual office, Boss Raid, Git History Theater & Pocket Pet visualizer for Orca bots and live sub-workers (read-only by default, opt-in Quick Send)",
   "license": "MIT",
   "author": {
     "name": "ddochi-nyang",
@@ -244,7 +244,7 @@
         "title": "Allow Quick Send to Bots",
         "type": "boolean",
         "default": false,
-        "description": "Opt-in: allow sending messages and 1-click Needs You decision replies to Orca bots from Bot World (disabled by default for read-only safety)"
+        "description": "Opt-in: allow sending messages and 1-click Needs You decision replies to Orca bots via direct agent send or chat-open + clipboard fallback (disabled by default for read-only safety)"
       },
       {
         "key": "desktopNotifications",

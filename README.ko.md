@@ -4,11 +4,11 @@
 
 **Orca 봇과 실시간 서브 워커의 협업을 아이소메트릭 가상 사무실, 포켓 펫 테라리움, 방송용 크로마키 펫 바, 로컬 봇 RPG로 시각화합니다 — 기본 읽기 전용이며 외부 네트워크 통신이 없습니다.**
 
-![Version 1.0.0](https://img.shields.io/badge/version-1.0.0-2563eb) ![Orca >= 1.4.265](https://img.shields.io/badge/Orca-%3E%3D1.4.265-0f766e) ![License MIT](https://img.shields.io/badge/license-MIT-475569) ![Privacy First](https://img.shields.io/badge/privacy--first-zero%20external%20network-16a34a)
+![Version 1.1.0](https://img.shields.io/badge/version-1.1.0-2563eb) ![Orca >= 1.4.265](https://img.shields.io/badge/Orca-%3E%3D1.4.265-0f766e) ![License MIT](https://img.shields.io/badge/license-MIT-475569) ![Privacy First](https://img.shields.io/badge/privacy--first-zero%20external%20network-16a34a)
 
 ![Bot World live preview](assets/showcase/preview.gif)
 
-*가상 사무실, 포켓 펫 테라리움(`G`), 방송용 크로마키 바(`B`), 크리에이터 스튜디오(`U`), 봇 RPG(`V`/`H`/`K`), 빠른 전송·결정 응답, 멈춤 감시, 24시간 리포트(`I`)를 Orca 안에서 모두 로컬로 실행합니다.*
+*가상 사무실, 보스 레이드 & 포모도로 코옵(`X`), Git 히스토리 극장(`Y`), 포켓 펫 테라리움(`G`), 방송용 크로마키 바(`B`), 크리에이터 스튜디오(`U`), 봇 RPG(`V`/`H`/`K`), 빠른 전송·결정 응답, 멈춤 감시, 24시간 리포트(`I`)를 Orca 안에서 모두 로컬로 실행합니다.*
 
 ## 빠른 시작
 
@@ -27,9 +27,15 @@
 - **살아 움직이는 가상 사무실**
   - 4가지 테마(`스타트업`, `대기업`, `코지 카페`, `사이버 관제실`), `자동`/`낮`/`노을`/`야간` 조명(`A`), `비`/`눈`/`별빛` 날씨(`W`)를 지원합니다.
   - Web Audio 기반 로컬 사운드스케이프(`M`, 기본 음소거), 드래그 앤 드롭 좌석 배치, `.botworld` 팀 구역(`Z`)을 제공합니다.
+- **보스 레이드와 포모도로 코옵 (`X`)**
+  - 실시간 오류·멈춤·집중 스프린트에 맞춰 4종의 오리지널 픽셀 보스(`오류 덩어리`, `지연 골렘`, `CI 와이번`, `스프린트 타이탄`)가 출현하며, `15분`/`25분`/`50분` **포모도로 코옵**으로 봇들과 함께 집중 세션을 진행할 수 있습니다.
+  - 봇 작업 이벤트 공격, 오너 클릭 타격, 비영속 연습 보스(라이브·데모 격리), Web Audio 레이드 효과음(`M`), 개인정보 없는 정수 통계(`botWorld.raid.v1`), 24시간 리포트 연동, `bossRaidMode`(`auto`/`off`) 설정을 지원합니다.
+- **Git 히스토리 극장 (`Y`)**
+  - 불투명 `repoId` 조회와 `shell: false` 읽기 전용 `git log --numstat`(이메일 미수집, 비영속)로 로컬 커밋 이력을 **30초 타임랩스**로 재생하며, `git` 호출 없는 24커밋 데모 릴을 함께 제공합니다.
+  - `0.5x`/`1x`/`2x`/`4x` 배속·탐색 막대, 가림 모드 마스킹(`저장소 #N`, `작성자 #N`, 오류 배너 경로 차단), 보스 레이드·24시간 리플레이·포켓 펫·방송 바·모달과의 상호 배타 전환을 지원합니다.
 - **포켓 펫과 빠른 전송**
   - 사이드바와 `.botworld` 보드 어디서든 **포켓 펫 테라리움(`G`)**으로 전환해 펫을 쓰다듬거나 **☕ 커피 / 🎾 공 / 🍪 간식**을 건넬 수 있습니다.
-  - 오너 책상에서 종이비행기를 날리는 옵트인 **빠른 전송**(`allowQuickSend`, 기본 `false`)과 1클릭 **↗ 터미널** · **↗ 워크스페이스** 이동을 지원합니다.
+  - 오너 책상에서 종이비행기를 날리는 옵트인 **빠른 전송**(`allowQuickSend`, 기본 `false`)은 `orca agent send --id orca_session_id:<id> --text=<value> --json`(`item.chatId` → `homeChatId` → `terminalHandle`)으로 직접 전송하며, 휴면·구버전 채팅일 때는 `orca bot chats open --focus` / `workspace:write` 포커스 및 클립보드 복사로 자동 전환합니다. 1클릭 **↗ 터미널** · **↗ 워크스페이스** 이동도 지원합니다.
 - **크리에이터 스튜디오와 방송용 크로마키 바**
   - **크리에이터 스튜디오(`U`)**에서 드래그 앤 드롭으로 커스텀 봇 아바타와 오피스 배경을 등록하고(캔버스 재인코딩 래스터 PNG/JPEG만 허용, SVG/HTML 차단) `.botworld-pack.json` 팩으로 내보내거나 가져옵니다.
   - OBS·스트리밍용 **방송용 크로마키 펫 바(`B`)**(초록/파랑/검정/차콜 배경 및 마우스 오버 종료 알약 버튼)로 전환하고, 모든 컨트롤에서 통일된 네이티브 툴팁을 확인할 수 있습니다.
@@ -105,6 +111,7 @@
 | 키 | 동작 | 키 | 동작 |
 | :---: | :--- | :---: | :--- |
 | `G` | 사무실 ↔ 포켓 펫 전환 | `B` | 방송용 크로마키 펫 바 전환 |
+| `X` | 보스 레이드 & 포모도로 코옵 전환 | `Y` | Git 히스토리 극장 전환 |
 | `U` | 크리에이터 스튜디오 표시/숨김 | `M` | 사운드 순환 (`음소거` / `효과음` / `앰비언트`) |
 | `V` | 오너 산책 전환 (`WASD`/방향키 이동) | `I` | 24시간 오피스 리포트 표시/숨김 |
 | `H` / `K` | 근처 봇에게 하이파이브 / 커피 건네기 | `P` | PNG 포토 카드 로컬 저장 |
@@ -115,9 +122,9 @@
 
 ## 보안 및 프라이버시 요약
 
-- **기본 읽기 전용 및 옵트인 쓰기**: CLI 조회는 `assertAllowedSubcommand()` 허용 목록(`execFile`, `shell: false`)으로만 실행합니다. `allowQuickSend`(빠른 전송 및 1클릭 `결정 대기` 응답)와 `desktopNotifications`(`결정 대기` / `오류` / `멈춤 감시`)는 모두 기본값이 `false`이며, `workspace:write`는 `terminal.focus` / `workspace.open` 1클릭 이동에만 사용합니다.
+- **기본 읽기 전용 및 옵트인 쓰기**: CLI 조회는 `assertAllowedSubcommand()` 허용 목록(`execFile`, `shell: false`)으로만 실행하며, Git 히스토리 극장은 불투명 `repoId`와 `assertAllowedGitArgs()` 읽기 전용 `git` 명령(이메일 미수집)만 허용합니다. `allowQuickSend`(빠른 전송 및 1클릭 `결정 대기` 응답 — `orca agent send` 직접 전송 및 `orca bot chats open`/클립보드 폴백)와 `desktopNotifications`(`결정 대기` / `오류` / `멈춤 감시`)는 모두 기본값이 `false`이며, `workspace:write`는 `terminal.focus` / `workspace.open` 1클릭 이동과 폴백 포커스에만 사용합니다.
 - **외부 네트워크 통신 없음**: 격리된 에디터 프레임(`frame: "isolated"`)과 `connect-src 'none'` CSP를 적용해 오디오, 날씨 입자, PNG 포토 카드, 크리에이터 스튜디오 이미지 재인코딩, XP 저장이 전부 로컬에서 동작합니다.
-- **개인정보 마스킹 및 가림 모드**: 비밀 키, 토큰, 이메일, 카드번호, 12자리 AWS 계정 ID를 저장·렌더링 전에 마스킹하며 `botWorld.weeklyTrend`, `botWorld.rpg.v1`, `botWorld.creator.v1`에는 개인정보를 저장하지 않습니다.
+- **개인정보 마스킹 및 가림 모드**: 비밀 키, 토큰, 이메일, 카드번호, 12자리 AWS 계정 ID를 저장·렌더링 전에 마스킹하며 `botWorld.weeklyTrend`, `botWorld.rpg.v1`, `botWorld.creator.v1`, `botWorld.raid.v1`에는 개인정보를 저장하지 않습니다.
 - **XSS 방지 DOM**: `textContent`와 `createTextNode`만 사용해 렌더링합니다(`innerHTML`, `eval` 미사용).
 
 자세한 내용: [보안 및 권한 레퍼런스](./docs/REFERENCE.md#security--permissions).

@@ -4,11 +4,11 @@
 
 **Turn your Orca bots and live sub-workers into a living isometric office, Pocket Pet terrarium, Broadcast Chroma Bar, and local Bot RPG — read-only by default, with zero external network calls.**
 
-![Version 1.0.0](https://img.shields.io/badge/version-1.0.0-2563eb) ![Orca >= 1.4.265](https://img.shields.io/badge/Orca-%3E%3D1.4.265-0f766e) ![License MIT](https://img.shields.io/badge/license-MIT-475569) ![Privacy First](https://img.shields.io/badge/privacy--first-zero%20external%20network-16a34a)
+![Version 1.1.0](https://img.shields.io/badge/version-1.1.0-2563eb) ![Orca >= 1.4.265](https://img.shields.io/badge/Orca-%3E%3D1.4.265-0f766e) ![License MIT](https://img.shields.io/badge/license-MIT-475569) ![Privacy First](https://img.shields.io/badge/privacy--first-zero%20external%20network-16a34a)
 
 ![Bot World live preview](assets/showcase/preview.gif)
 
-*Virtual Office, Pocket Pet Terrarium (`G`), Broadcast Chroma Bar (`B`), Creator Studio (`U`), Bot RPG (`V`/`H`/`K`), Quick Send & Decision Reply, Stuck Watchdog, and 24h Digest (`I`) — all running locally inside Orca.*
+*Virtual Office, Boss Raid & Pomodoro Co-op (`X`), Git History Theater (`Y`), Pocket Pet Terrarium (`G`), Broadcast Chroma Bar (`B`), Creator Studio (`U`), Bot RPG (`V`/`H`/`K`), Quick Send & Decision Reply, Stuck Watchdog, and 24h Digest (`I`) — all running locally inside Orca.*
 
 ## Quick Start
 
@@ -27,9 +27,15 @@
 - **Living Virtual Office**
   - 4 themes (`Startup Office`, `Corporate Office`, `Cozy Cafe`, `Cyber Ops`) with `Auto`/`Day`/`Sunset`/`Night` lighting (`A`) and `Rain`/`Snow`/`Starlight` weather (`W`).
   - Zero-asset procedural Web Audio soundscape (`M`, off by default), drag-and-drop custom seating, and translucent `.botworld` Team Zones (`Z`).
+- **Boss Raid & Pomodoro Co-op (`X`)**
+  - 4 original pixel bosses (`Error Blob`, `Stall Golem`, `CI Wyvern`, `Sprint Titan`) driven by live threats or **Pomodoro Co-op** (`15m`/`25m`/`50m`) sprints.
+  - Bot event attack beams + owner clicks, isolated non-persisted Practice Boss, procedural Web Audio raid cues (`M`), non-PII integer stats (`botWorld.raid.v1`), 24h Digest summary, and `bossRaidMode` (`auto`/`off`).
+- **Git History Theater (`Y`)**
+  - **30s Timelapse Replay** of local commits via opaque `repoId` lookup and read-only `git log --numstat` (`shell: false`, zero email collection, non-persisted), plus a 24-commit Demo reel with zero `git` calls.
+  - `0.5x`/`1x`/`2x`/`4x` playback speeds, scrubber, Redact masking (`Repo #N`, `Author #N`, summarized errors), and mutually exclusive view state with Boss Raid, 24h Replay, Pet, Broadcast, and modals.
 - **Pocket Pet & Quick Send**
   - Switch to Pocket Pet Terrarium (`G`) in either the sidebar or `.botworld` board — pet bots for heart reactions or toss **☕ Coffee / 🎾 Ball / 🍪 Treat** toys.
-  - Opt-in **Quick Send** paper planes from the Owner Desk (`allowQuickSend`, default `false`) plus 1-click **↗ Terminal** and **↗ Workspace** teleport.
+  - Opt-in **Quick Send** paper planes from the Owner Desk (`allowQuickSend`, default `false`) deliver via `orca agent send --id orca_session_id:<id> --text=<value> --json` (`item.chatId` → `homeChatId` → `terminalHandle`) with automatic `orca bot chats open --focus` / `workspace:write` focus + clipboard copy fallback, plus 1-click **↗ Terminal** and **↗ Workspace** teleport.
 - **Creator Studio & Broadcast Bar**
   - Open **Creator Studio** (`U`) to drag-and-drop custom bot avatars and office backgrounds (canvas-sanitized raster PNG/JPEG, SVG/HTML blocked) and share portable `.botworld-pack.json` asset packs.
   - Switch to the OBS/streaming **Broadcast Chroma-Key Pet Bar** (`B`) with Green/Blue/Black/Charcoal chroma keys, hover-reveal exit pill, and universal native hover tooltips across every control.
@@ -105,6 +111,7 @@
 | Key | Action | Key | Action |
 | :---: | :--- | :---: | :--- |
 | `G` | Toggle Office ↔ Pocket Pet | `B` | Toggle Broadcast Chroma-Key Pet Bar |
+| `X` | Toggle Boss Raid & Pomodoro Co-op | `Y` | Toggle Git History Theater |
 | `U` | Open / close Creator Studio | `M` | Cycle sound (`Off` / `Chimes` / `Ambient`) |
 | `V` | Toggle Owner Avatar Roaming (`WASD`/Arrows) | `I` | Open / close 24h Office Digest |
 | `H` / `K` | High-Five / Hand Coffee to nearby bot | `P` | Save 1-click PNG Photo Card |
@@ -115,9 +122,9 @@ See [Full Shortcuts, Settings & Security Reference](./docs/REFERENCE.md) for all
 
 ## Security & Privacy Summary
 
-- **Read-Only & Opt-In Writes**: CLI polling uses a strict `assertAllowedSubcommand()` allowlist (`execFile`, `shell: false`). Both `allowQuickSend` (Quick Send & 1-click `Needs You` replies) and `desktopNotifications` (`Needs You` / `Error` / `Stuck Watchdog`) default to `false`, and `workspace:write` is used solely for 1-click `terminal.focus` / `workspace.open` teleport.
+- **Read-Only & Opt-In Writes**: CLI polling uses a strict `assertAllowedSubcommand()` allowlist (`execFile`, `shell: false`), and Git History Theater uses opaque `repoId` tokens with `assertAllowedGitArgs()` (`shell: false`, zero email placeholders). Both `allowQuickSend` (Quick Send & 1-click `Needs You` replies via `orca agent send` with `orca bot chats open` + clipboard fallback) and `desktopNotifications` (`Needs You` / `Error` / `Stuck Watchdog`) default to `false`, and `workspace:write` is used solely for `terminal.focus` / `workspace.open` teleport and fallback focus.
 - **Zero External Network**: Isolated custom editor frame (`frame: "isolated"`) with `connect-src 'none'`; all audio, particles, PNG photo cards, Creator Studio re-encoding, and XP storage run 100% locally.
-- **PII Scrubbing & Redact Mode**: Secrets, tokens, emails, cards, and 12-digit AWS account IDs are masked before storage or rendering; `botWorld.weeklyTrend`, `botWorld.rpg.v1`, and `botWorld.creator.v1` enforce strict schemas with zero PII.
+- **PII Scrubbing & Redact Mode**: Secrets, tokens, emails, cards, and 12-digit AWS account IDs are masked before storage or rendering; `botWorld.weeklyTrend`, `botWorld.rpg.v1`, `botWorld.creator.v1`, and `botWorld.raid.v1` enforce strict schemas with zero PII.
 - **XSS-Safe DOM**: Built exclusively with `textContent` and `createTextNode` (zero `innerHTML` or `eval`).
 
 Full details: [Security & Permissions Reference](./docs/REFERENCE.md#security--permissions).

@@ -818,7 +818,7 @@ describe('Boss Raid & Pomodoro Co-op', () => {
   });
 
   test('toolbar 0px invariant, shortcut X, soundscape raid cues, and clean manifest', () => {
-    // Manifest keeps version 1.0.0 and exact 5 capabilities
+    // Manifest keeps version 1.1.0 and exact 5 capabilities
     const manifest = JSON.parse(
       fs.readFileSync(path.resolve(process.cwd(), 'orca-plugin.json'), 'utf8')
     ) as {
@@ -826,7 +826,7 @@ describe('Boss Raid & Pomodoro Co-op', () => {
       capabilities: string[];
       contributes: { settings: Array<{ key: string; default: unknown; enum: string[] }> };
     };
-    assert.equal(manifest.version, '1.0.0');
+    assert.equal(manifest.version, '1.1.0');
     assert.equal(manifest.capabilities.length, 5);
     const raidSetting = manifest.contributes.settings.find((s) => s.key === 'bossRaidMode');
     assert.ok(raidSetting);

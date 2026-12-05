@@ -1,6 +1,6 @@
 [English README](../README.md) · [한국어 README](../README.ko.md) · **Full Reference**
 
-# Bot World Technical Reference (`v1.0.0`)
+# Bot World Technical Reference (`v1.1.0`)
 
 Complete reference for plugin settings, keyboard shortcuts, Bot RPG mechanics, security architecture, verification commands, and release history.
 
@@ -19,9 +19,10 @@ Complete reference for plugin settings, keyboard shortcuts, Bot RPG mechanics, s
 | `atmosphereMode` | `string` | `auto`, `day`, `sunset`, `night` | `auto` | Time-of-day lighting (`auto` follows live or replay timestamp; `day` 07:00–16:59, `sunset` 17:00–19:59, `night` 20:00–06:59). |
 | `weatherMode` | `string` | `auto`, `clear`, `rain`, `snow`, `starlight` | `auto` | Ambient weather effect (`auto` matches active theme and time of day). |
 | `viewMode` | `string` | `office`, `pet`, `broadcast` | `office` | Default visualization mode (`Isometric Office`, `Pocket Pet Terrarium`, or `Broadcast Chroma Bar`). |
-| `allowQuickSend` | `boolean` | `true` / `false` | `false` | Opt-in: allow sending messages and 1-click `Needs You` decision replies to Orca bots from Bot World (disabled by default for read-only safety). |
+| `allowQuickSend` | `boolean` | `true` / `false` | `false` | Opt-in: allow sending messages and 1-click `Needs You` decision replies to Orca bots via direct agent send or chat-open + clipboard fallback (disabled by default for read-only safety). |
 | `desktopNotifications` | `boolean` | `true` / `false` | `false` | Opt-in: OS desktop alerts when a bot enters `Needs You`, `Error`, or `Stuck Watchdog` state (disabled by default; Redact-safe). |
 | `stuckThresholdMin` | `integer` | `0` – `180` | `15` | Minutes without status, task, or tool change before flagging a `Working` bot or active sub-worker as stuck (`0` disables watchdog). |
+| `bossRaidMode` | `string` | `auto`, `off` | `auto` | Enable automatic office Boss Raid encounters and canvas rendering (`off` suppresses boss raid spawning and rendering). |
 
 ### Workspace & UI Preferences
 
@@ -45,6 +46,8 @@ All shortcuts work outside text inputs in both the Sidebar Panel and `.botworld`
 | `G` | Toggle visualization mode (`Office` ↔ `Pocket Pet Terrarium`) | Panel & `.botworld` |
 | `B` | Toggle Broadcast Chroma-Key Pet Bar (`ON` / `OFF`) | Panel & `.botworld` |
 | `U` | Open / close Creator Studio | Panel & `.botworld` |
+| `X` | Toggle Boss Raid & Pomodoro Co-op | Panel & `.botworld` |
+| `Y` | Toggle Git History Theater | Panel & `.botworld` |
 | `V` | Toggle Owner Avatar Roaming (`ON` / `OFF`) | Panel & `.botworld` |
 | `WASD` / `Arrow` / Double-click | Walk Owner Avatar across the office floor (when Roaming is `ON`) | Stage Canvas |
 | `H` | High-Five nearby bot (`+8 XP`, 3s cooldown) | Panel & `.botworld` |
@@ -87,6 +90,19 @@ All shortcuts work outside text inputs in both the Sidebar Panel and `.botworld`
 
 ---
 
+## Boss Raid, Git History Theater & Worker RPCs
+
+- **Boss Raid & Pomodoro Co-op (`X`)**: `shared/boss-raid.ts` spawns 4 Canvas 2D pixel bosses (`error_blob`, `stall_golem`, `ci_wyvern`, `sprint_titan`) from live errors, stuck/`Needs You` bottlenecks, busy sprints (`workingBots + activeWorkers >= 4`), or Pomodoro Co-op (`15m` / `25m` / `50m`) sprints. Bot events fire attack beams and owner clicks strike the boss; Practice Boss spawns stay isolated in memory (non-persisted in `storage:own`); sound cues (`raid_spawn`, `raid_hit`, `raid_victory`) synthesize via Web Audio only when `soundMode` is not `off`; non-PII integer stats persist in `botWorld.raid.v1` and roll into the 24h Digest (`I`).
+- **Git History Theater (`Y`)**: `shared/git-theater.ts` & `src/git-history.ts` play a 30-second (`THEATER_DURATION_SECS`) commit timelapse (`0.5x`, `1x`, `2x`, `4x` speeds + scrubber) over local workspace repositories (`7` / `14` / `30` days, `10–120` commits, default `60`) or a 24-commit Demo reel with zero `git` calls. Mutually exclusive with Boss Raid, 24h timeline replay, Pocket Pet, Broadcast Bar, and modals.
+- **Worker RPCs (`src/protocol.ts`)**:
+  - **State & Preferences**: `botWorld.getState`, `botWorld.refresh`, `botWorld.setUiActive`, `botWorld.setTheme`, `botWorld.setAtmosphereMode`, `botWorld.setWeatherMode`, `botWorld.setSoundMode`, `botWorld.setViewMode`, `botWorld.setRedactMode`, `botWorld.setBotAppearance`, `botWorld.setLanguage`.
+  - **Opt-In Quick Send, Needs You & Teleport**: `botWorld.sendQuickMessage`, `botWorld.replyNeedsOwnerItem`, `botWorld.focusTerminal`, `botWorld.openWorkspace`.
+  - **Bot RPG & Creator Studio**: `botWorld.awardRpgXp`, `botWorld.equipDeskProp`, `botWorld.getCreatorAssets`, `botWorld.setCustomAvatar`, `botWorld.setCustomBackground`, `botWorld.importCreatorPack`, `botWorld.resetCustomAssets`.
+  - **Boss Raid & Git History Theater**: `botWorld.getRaidStats`, `botWorld.recordRaidOutcome`, `botWorld.listGitRepos`, `botWorld.getGitHistoryReel`.
+  - **Panel Push Event**: `botWorld.stateUpdated`.
+
+---
+
 ## Security & Permissions
 
 Bot World is built as a **read-only-by-default**, zero-egress plugin with strict opt-in write and alert boundaries.
@@ -95,10 +111,10 @@ Bot World is built as a **read-only-by-default**, zero-egress plugin with strict
 
 | Capability | Purpose & Strict Scope |
 | --- | --- |
-| `storage:own` | Persists `botWorld.prefs`, `botWorld.timeline`, `botWorld.weeklyTrend`, `botWorld.rpg.v1`, and `botWorld.creator.v1` locally inside plugin storage. |
+| `storage:own` | Persists `botWorld.prefs`, `botWorld.timeline`, `botWorld.weeklyTrend`, `botWorld.rpg.v1`, `botWorld.creator.v1`, and `botWorld.raid.v1` locally inside plugin storage. |
 | `settings:own` | Reads and reacts to user-configured plugin settings in Orca. |
 | `agent:read` | Reads live bot, chat, worktree, orchestration, and automation snapshots. |
-| `workspace:write` | Used exclusively for 1-click teleport (`terminal.focus` and `workspace.open`) on `↗ Terminal` / `↗ Workspace` clicks — never writes files or workspace config. |
+| `workspace:write` | Used exclusively for 1-click teleport (`terminal.focus` and `workspace.open`) on `↗ Terminal` / `↗ Workspace` clicks and Quick Send / Needs You fallback focus — never writes files or workspace config. |
 | `notifications:show` | Used exclusively for opt-in OS notifications (`desktopNotifications: false` by default) when a bot enters `Needs You`, `Error`, or `Stuck Watchdog`. |
 
 ### Runtime & Storage Guards
@@ -112,13 +128,16 @@ Bot World is built as a **read-only-by-default**, zero-egress plugin with strict
   - `orchestration inbox --limit <n> --full --json`, `orchestration worker-list --limit <n> [--cursor <c>] --full --json`, `orchestration run-list --full --json`
   - `automations list --json`, `automations runs --json`
 - **Opt-In Quick Send, Decision Replies, Notifications & Watchdog**:
-  - `allowQuickSend` (`false` by default): When enabled, `sendQuickBotMessage` (`buildQuickSendArgs`) and `botWorld.replyNeedsOwnerItem` (`buildItemReplyArgs` → `replyNeedsOwnerItem`) validate bot targets (and `needs_you` item ownership plus safe-integer item numbers for decision replies), reject control characters, enforce `1–500` character limits, apply a 2-second per-bot cooldown, scrub error strings with `scrubAll()`, and remain strictly separated from the read-only `assertAllowedSubcommand()` allowlist.
+  - `allowQuickSend` (`false` by default): When enabled, `sendQuickBotMessage` (`buildQuickSendArgs`) and `botWorld.replyNeedsOwnerItem` (`buildItemReplyArgs` → `replyNeedsOwnerItem`) resolve target sessions (`item.chatId` → `bot.homeChatId` → `bot.terminalHandle`) and dispatch via `orca agent send --id <orca_session_id:...> --text=<value> --json` (using `--text=` to prevent flag injection). When no active chat session is reachable, `deliverWithFallback` attempts `orca bot chats open <chatId> --bot <name> --focus --json` (`buildOpenBotChatArgs` → `openBotChat`) and `workspace:write` (`terminal.focus` / `workspace.open`) focus, then returns `deliveryMode: 'fallback_chat_copy'` for clipboard copy + localized toast guidance. Inputs validate bot/item ownership, reject control characters, enforce `1–500` character limits, apply a 2-second per-bot cooldown, normalize/scrub errors via `normalizeDeliveryFailureCode` + `scrubAll()`, and stay strictly separated from `assertAllowedSubcommand()`.
   - `desktopNotifications` (`false` by default): Skips initial sync bursts, applies a 60-second per-bot/kind cooldown for `Needs You` / `Error` and a 15-minute cooldown (`STUCK_NOTIFY_COOLDOWN_MS`) for `Stuck` alerts, truncates title/body lengths, and masks names/prompts/tasks/tools/errors with `scrubAll()` and **Redact Mode** aliases (`Bot #N` / `봇 #N`).
   - `StuckWatchdogTracker` (`stuckThresholdMin`, default `15`, `0` disables): Monitors `Working` bots and active sub-workers strictly in memory (capped at `MAX_TRACKED_WATCHDOG_ENTRIES = 256` per map), suppresses evaluation when disconnected/offline (`!snapshot.runtime.connected`) or during timeline replay, enforces the 15-minute notification cooldown (`STUCK_NOTIFY_COOLDOWN_MS`), and applies `scrubAll()` plus **Redact Mode** masking (`Bot #N` / `봇 #N`, hiding `lastTaskTitle` and `lastTool`).
+- **Read-Only Git History Theater**:
+  - `botWorld.listGitRepos` / `botWorld.getGitHistoryReel` assign opaque `repo_<N>` IDs (`^repo_\d+$`, never exposing raw filesystem paths to UI), validate keys via `ALLOWED_RPC_INPUT_KEYS`, run `git` via `execFile(..., { shell: false })` with `buildMinimalGitEnv()` (`GIT_TERMINAL_PROMPT=0`), and enforce `assertAllowedGitArgs()` (`rev-parse --is-inside-work-tree`, `rev-parse --abbrev-ref HEAD`, and `log --no-color --date=unix --numstat --max-count=<10..120> --since=<7|14|30>.days --pretty=format:...` with `%ae`/`%ce`/`%aE`/`%cE` blocked). Raw stderr is collapsed via `summarizeGitFailure()`, history reels remain non-persisted and capped within `MAX_IPC_PAYLOAD_BYTES`, and Redact Mode masks labels to `Repo #N` / `저장소 #N`, `Author #N` / `작성자 #N`, `Area #N` / `영역 #N`, and `branch`/`브랜치`.
 - **PII-Free Local Schemas & Secret Scrubbing**:
   - `scrubAll()` masks AWS access keys, Slack/GitHub/Bearer/API tokens, webhook URLs, PEM private key blocks, email addresses, payment card numbers, and 12-digit AWS account IDs before storage or rendering.
   - `botWorld.weeklyTrend` stores daily integer rollups only (`date`, `events`, `tasksDone`, `workerRuns`, `collaborations`).
   - `botWorld.rpg.v1` stores numeric counters and `equippedProp` IDs only (capped at `MAX_RPG_PROFILES = 256`, zero task text or PII).
+  - `botWorld.raid.v1` stores non-PII integer counters only (`version`, `raidsCleared`, `pomodorosCompleted`, `totalFocusMinutes`, `totalDamage`, `currentStreak`, `bestStreak`, `updatedAtMs`).
   - `botWorld.creator.v1` stores user-uploaded custom avatars and office backgrounds via canvas-reencoded raster PNG/JPEG only (raw uploads capped at `4 MiB`; SVG, HTML, and non-raster payloads blocked; avatars cropped/re-encoded to `128×128` or `96×96` PNG `<= 120 KiB` up to `24` entries; backgrounds scaled up to `1600×1000` JPEG `<= 450 KiB`; stored payload capped at `900 KiB`; `.botworld-pack.json` export/import capped at `1,200 KiB` with `slot-N` keys, path stripping, and `scrubAll()` on pack names for zero PII).
   - **Redact Mode (`R`)** masks bot names as `Bot #N` / `봇 #N` across Pet mode, Broadcast mode, Quick Send, sidebar quick pills, filters, hover HUD, 24h Digest & Markdown export, and OS desktop notifications, while scrubbing secrets (`scrubAll()`) on stage labels/detail headers and masking all task titles, tool badges, and Team Zones (`Zone #N` / `구역 #N`).
 
@@ -136,8 +155,9 @@ orca plugin test . --json
 
 ---
 
-## Release History (`v0.1.0` → `v1.0.0`)
+## Release History (`v0.1.0` → `v1.1.0`)
 
+- **`v1.1.0`**: **Boss Raid & Pomodoro Co-op** (`X`, `bossRaidMode`: 4 pixel bosses, `15m`/`25m`/`50m` Pomodoro sprints, bot event attacks & owner clicks, isolated Practice Boss, Web Audio raid cues, `botWorld.raid.v1` non-PII stats, 24h Digest integration); **Git History Theater** (`Y`: 30s commit timelapse via opaque `repoId` + read-only `git log --numstat` with `shell: false` and zero emails, 24-commit Demo reel, `0.5x`/`1x`/`2x`/`4x` playback & scrubber, Redact masking, mutual exclusion); and **Quick Send & Needs You 1-Click Delivery Fix (`#1`)** (direct `orca agent send --id orca_session_id:<id> --text=<value> --json` replacing terminal-dependent `orca orchestration send`, plus automatic `orca bot chats open --focus` / `workspace:write` focus & clipboard copy fallback).
 - **`v1.0.0`**: Zero-layout-shift fixed-size toolbar (2-row 440px panel · single-row 1280px editor) & performance engine (parallel CLI polling, unchanged-snapshot fingerprint IPC suppression, 12s inactive-UI backoff, `ResizeObserver`, `visibilitychange` pause, offscreen backdrop cache, `DPR <= 2`, 3-tier Pocket Pet throttling, JPEG backdrops); opt-in **Needs You 1-Click Decision Reply** (`buildItemReplyArgs` / `botWorld.replyNeedsOwnerItem`, `allowQuickSend` default `false`, instant in Demo); **Stuck Bot Watchdog** (`StuckWatchdogTracker`, `stuckThresholdMin` default `15`, desk `⏳` badge, detail banner, 15m-cooldown Redact-safe OS alerts); and 24h Digest (`I`) **Daily Standup Markdown Export**.
 - **`v0.9.0`**: Creator Studio (`U`) for canvas-sanitized custom avatars, office backgrounds, and `.botworld-pack.json` sharing (`botWorld.creator.v1`); Broadcast Chroma-Key Pet Bar (`B`) with Green/Blue/Black/Charcoal keys & hover-reveal exit pill; universal native hover tooltips across every control; and Redact Mode (`R`) alias coverage across Pet/Broadcast/Quick Send/pills/filters/hover HUD/notifications.
 - **`v0.8.0`**: Bot RPG XP/leveling (`Lv.1 Intern` → `Lv.6+ Archmage`) with 6 desk props, Owner Avatar Roaming (`V`, `H` High-Five, `K` Hand Coffee), idle watercooler banter, opt-in OS desktop notifications (`desktopNotifications`), and RPG growth in the 24h Digest.
