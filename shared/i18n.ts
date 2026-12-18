@@ -700,6 +700,11 @@ export type UiDictionary = {
   theaterStatsLine: (files: number, ins: number, del: number) => string;
   theaterMilestoneTag: string;
   theaterErrorTitle: string;
+  fitModeCover: string;
+  fitModeContain: string;
+  tipFitModeCover: string;
+  tipFitModeContain: string;
+  stageResizerTitle: string;
 };
 
 export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
@@ -1383,6 +1388,11 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
     theaterStatsLine: (files, ins, del) => `${files} files  +${ins} / -${del}`,
     theaterMilestoneTag: 'MILESTONE',
     theaterErrorTitle: 'Could not load repository history',
+    fitModeCover: 'Fill',
+    fitModeContain: 'Fit',
+    tipFitModeCover: 'Edge-to-edge fill (drag to pan) — click for full-room fit',
+    tipFitModeContain: 'Full-room fit — click for edge-to-edge fill',
+    stageResizerTitle: 'Drag vertically to resize canvas · Double-click to reset',
   },
   ko: {
     appTitlePanel: '봇 월드',
@@ -2061,6 +2071,11 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
     theaterStatsLine: (files, ins, del) => `${files}개 파일  +${ins} / -${del}`,
     theaterMilestoneTag: '마일스톤',
     theaterErrorTitle: '저장소 이력을 불러오지 못했습니다',
+    fitModeCover: '채움',
+    fitModeContain: '전체',
+    tipFitModeCover: '화면 채움 모드(드래그 이동) · 클릭해 전체 보기',
+    tipFitModeContain: '전체 보기 모드 · 클릭해 화면 채움',
+    stageResizerTitle: '위아래로 드래그해 캔버스 높이 조절 · 더블클릭으로 초기화',
   },
   zh: {
     appTitlePanel: 'Bot 世界',
@@ -2720,6 +2735,11 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
     theaterStatsLine: (files, ins, del) => `${files} 个文件  +${ins} / -${del}`,
     theaterMilestoneTag: '里程碑',
     theaterErrorTitle: '无法加载仓库提交历史',
+    fitModeCover: '铺满',
+    fitModeContain: '完整',
+    tipFitModeCover: '无黑边铺满显示（可拖拽平移）· 点击切换完整全图',
+    tipFitModeContain: '完整全图显示 · 点击切换无黑边铺满',
+    stageResizerTitle: '上下拖拽调整画布高度 · 双击恢复默认',
   },
 };
 

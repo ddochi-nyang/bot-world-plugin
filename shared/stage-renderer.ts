@@ -33,10 +33,12 @@ import {
   CAMERA_ZOOM_STEP,
   CameraController,
   FOCUS_SPOTLIGHT_ZOOM,
+  type StageFitMode,
   type StageViewport,
   type ViewportTransform,
   composeViewportTransform,
   createStageViewport,
+  maxPanForViewport,
 } from './camera.ts';
 import type { CollabEdge } from './collab-network.ts';
 import {
@@ -429,6 +431,7 @@ export class StageRenderer {
   private bgCacheCtx: CanvasRenderingContext2D | null = null;
   private bgCacheKey = '';
   private destroyed = false;
+  private fitMode: StageFitMode = 'contain';
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -440,6 +443,7 @@ export class StageRenderer {
       onDoubleClickFloor?: (normX: number, normY: number) => void;
       onStrikeBoss?: () => void;
       camera?: CameraController;
+      fitMode?: StageFitMode;
     }
   ) {
     this.canvas = canvas;
@@ -455,6 +459,7 @@ export class StageRenderer {
     this.onDoubleClickFloor = options.onDoubleClickFloor;
     this.onStrikeBoss = options.onStrikeBoss;
     this.camera = options.camera ?? new CameraController();
+    this.fitMode = options.fitMode ?? 'contain';
 
     this.canvas.addEventListener('click', this.handleClick);
     this.canvas.addEventListener('dblclick', this.handleDoubleClick);
@@ -508,6 +513,30 @@ export class StageRenderer {
       this.renderNow();
       this.ensureAnimationLoopIfNeeded();
     }
+  }
+
+  getFitMode(): StageFitMode {
+    return this.fitMode;
+  }
+
+  setFitMode(mode: StageFitMode): void {
+    if (this.fitMode === mode) return;
+    this.fitMode = mode;
+    this.bgCacheKey = '';
+    this.camera.reset(true);
+    this.onCameraChange?.();
+    if (this.active && this.pageVisible && this.lastInput) {
+      this.renderNow();
+    }
+  }
+
+  private canPan(): boolean {
+    if (this.camera.isZoomed()) return true;
+    if (this.lastStageViewport && this.lastStageViewport.fitMode === 'cover') {
+      const [maxX, maxY] = maxPanForViewport(this.camera.zoom, this.lastStageViewport);
+      return maxX > 1 || maxY > 1;
+    }
+    return false;
   }
 
   isActive(): boolean {
@@ -800,7 +829,11 @@ export class StageRenderer {
     if (this.camera.followBotId) {
       this.syncFollowTarget(input, theme.designSize, false);
     }
-    const camStillAnimating = this.camera.step(dtSecs, theme.designSize);
+    const camStillAnimating = this.camera.step(
+      dtSecs,
+      theme.designSize,
+      this.lastStageViewport ?? undefined
+    );
 
     const isIdleOnlyAmbient =
       !camStillAnimating &&
@@ -910,8 +943,8 @@ export class StageRenderer {
       return;
     }
 
-    // Background drag-to-pan when zoomed > 1.0 and NOT starting on a bot
-    if (!botId && this.camera.isZoomed()) {
+    // Background drag-to-pan when zoomed > 1.0 or cover-overflowing and NOT starting on a bot
+    if (!botId && this.canPan()) {
       this.panDrag = {
         pointerId: ev.pointerId,
         lastClientX: ev.clientX,
@@ -977,7 +1010,7 @@ export class StageRenderer {
       ? this.onMoveBot
         ? 'grab'
         : 'pointer'
-      : this.camera.isZoomed()
+      : this.canPan()
         ? 'grab'
         : 'default';
     this.onHoverBot?.(hovered);
@@ -998,7 +1031,7 @@ export class StageRenderer {
           this.suppressNextClick = false;
         }, 0);
       }
-      this.canvas.style.cursor = this.camera.isZoomed() ? 'grab' : 'default';
+      this.canvas.style.cursor = this.canPan() ? 'grab' : 'default';
       return;
     }
 
@@ -1148,7 +1181,7 @@ export class StageRenderer {
     const locale = input.locale ?? 'en';
     const s = tStrings(locale);
     const theme: ThemeConfig = getThemeConfig(input.themeId, locale);
-    const stageVp = createStageViewport(cssW, cssH, theme.designSize);
+    const stageVp = createStageViewport(cssW, cssH, theme.designSize, this.fitMode);
     this.lastStageViewport = stageVp;
     const vt = composeViewportTransform(stageVp, {
       zoom: this.camera.zoom,

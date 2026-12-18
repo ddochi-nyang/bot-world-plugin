@@ -50,6 +50,7 @@ import {
 import { BroadcastBarController } from '../shared/broadcast-bar.ts';
 import {
   CAMERA_ZOOM_STEP,
+  type StageFitMode,
   pickNextFocusBotId,
   resolveFollowTargetBotId,
 } from '../shared/camera.ts';
@@ -465,6 +466,67 @@ const zoomInBtn = el(
   },
   '+'
 );
+const PANEL_STAGE_HEIGHT_STORAGE_KEY = 'botWorld.panelStageHeightPx';
+const PANEL_FIT_MODE_STORAGE_KEY = 'botWorld.panelFitMode';
+
+function readStoredFitMode(): StageFitMode {
+  try {
+    const raw = window.localStorage?.getItem(PANEL_FIT_MODE_STORAGE_KEY);
+    if (raw === 'contain' || raw === 'cover') return raw;
+  } catch {
+    // Ignore storage errors
+  }
+  return 'cover';
+}
+
+function writeStoredFitMode(mode: StageFitMode): void {
+  try {
+    window.localStorage?.setItem(PANEL_FIT_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function readStoredStageHeight(): number | null {
+  try {
+    const raw = window.localStorage?.getItem(PANEL_STAGE_HEIGHT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = Number.parseInt(raw, 10);
+    if (Number.isFinite(parsed) && parsed >= 180 && parsed <= 1400) return parsed;
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
+function writeStoredStageHeight(px: number | null): void {
+  try {
+    if (px === null) {
+      window.localStorage?.removeItem(PANEL_STAGE_HEIGHT_STORAGE_KEY);
+    } else {
+      window.localStorage?.setItem(PANEL_STAGE_HEIGHT_STORAGE_KEY, String(Math.round(px)));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+let panelFitMode: StageFitMode = readStoredFitMode();
+
+const fitModeHudBtn = el(
+  'button',
+  {
+    type: 'button',
+    className: 'bw-hud-btn',
+    onClick: () => {
+      panelFitMode = panelFitMode === 'cover' ? 'contain' : 'cover';
+      writeStoredFitMode(panelFitMode);
+      renderer.setFitMode(panelFitMode);
+      updateCameraHud(currentLocale());
+    },
+  },
+  panelFitMode === 'cover' ? initialStrings.fitModeCover : initialStrings.fitModeContain
+) as HTMLButtonElement;
 const followHudBtn = el(
   'button',
   {
@@ -479,6 +541,7 @@ const followHudBtn = el(
 const cameraHud = el(
   'div',
   { className: 'bw-camera-hud bw-camera-hud-compact' },
+  fitModeHudBtn,
   zoomOutBtn,
   zoomResetBtn,
   zoomInBtn,
@@ -654,11 +717,71 @@ const backToLiveBtn = el(
 );
 const subTabs = el('div', { className: 'bw-subtabs' }, tabDetailBtn, tabTimelineBtn, timelapseBtn, backToLiveBtn);
 
+const stageResizer = el(
+  'div',
+  {
+    className: 'bw-stage-resizer',
+    role: 'separator',
+    ariaLabel: initialStrings.stageResizerTitle,
+    title: initialStrings.stageResizerTitle,
+  },
+  el('span', { className: 'bw-stage-resizer-grip' })
+);
+{
+  const savedHeight = readStoredStageHeight();
+  if (savedHeight !== null) {
+    stageWrap.style.height = `${savedHeight}px`;
+  }
+  let dragStartY = 0;
+  let dragStartHeight = 0;
+  let activePointerId: number | null = null;
+  stageResizer.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    activePointerId = ev.pointerId;
+    dragStartY = ev.clientY;
+    dragStartHeight = stageWrap.getBoundingClientRect().height;
+    stageResizer.classList.add('bw-stage-resizer-active');
+    try {
+      stageResizer.setPointerCapture(ev.pointerId);
+    } catch {
+      // Ignore capture errors
+    }
+  });
+  stageResizer.addEventListener('pointermove', (ev) => {
+    if (activePointerId === null || ev.pointerId !== activePointerId) return;
+    const maxH = Math.max(260, Math.round((window.innerHeight || 800) * 0.78));
+    const nextH = Math.max(180, Math.min(maxH, Math.round(dragStartHeight + (ev.clientY - dragStartY))));
+    stageWrap.style.height = `${nextH}px`;
+  });
+  const finishResize = (ev: PointerEvent) => {
+    if (activePointerId === null || ev.pointerId !== activePointerId) return;
+    activePointerId = null;
+    stageResizer.classList.remove('bw-stage-resizer-active');
+    try {
+      stageResizer.releasePointerCapture(ev.pointerId);
+    } catch {
+      // Ignore release errors
+    }
+    const finalH = Math.round(stageWrap.getBoundingClientRect().height);
+    if (finalH >= 180) {
+      writeStoredStageHeight(finalH);
+    }
+  };
+  stageResizer.addEventListener('pointerup', finishResize);
+  stageResizer.addEventListener('pointercancel', finishResize);
+  stageResizer.addEventListener('dblclick', () => {
+    stageWrap.style.height = '';
+    writeStoredStageHeight(null);
+  });
+}
+
 const lowerContent = el('div', { className: 'bw-detail-root' });
 const mainArea = el(
   'div',
   { className: 'bw-panel-main' },
   stageWrap,
+  stageResizer,
   quickSendBar.root,
   filterBar,
   botStrip,
@@ -725,6 +848,7 @@ root.appendChild(raidBackdrop);
 root.appendChild(theaterBackdrop);
 
 const renderer = new StageRenderer(canvasEl, {
+  fitMode: panelFitMode,
   onSelectBot: (botId) => {
     state.selectionCleared = false;
     state.selectedBotId = botId;
@@ -2262,6 +2386,12 @@ function updateStageOverlayLabel(): void {
 
 function updateCameraHud(locale: UiLocale): void {
   const s = tStrings(locale);
+  const isCover = renderer.getFitMode() === 'cover';
+  fitModeHudBtn.textContent = isCover ? s.fitModeCover : s.fitModeContain;
+  const fitTip = isCover ? s.tipFitModeCover : s.tipFitModeContain;
+  setTooltip(fitModeHudBtn, fitTip);
+  fitModeHudBtn.setAttribute('aria-label', fitTip);
+  fitModeHudBtn.className = isCover ? 'bw-hud-btn bw-hud-btn-active' : 'bw-hud-btn';
   const pct = renderer.camera.zoomPercent();
   zoomResetBtn.textContent = `${pct}%`;
   setTooltip(zoomResetBtn, s.tipZoomReset(pct), '0');
@@ -2368,6 +2498,8 @@ function syncChromeLocale(locale: UiLocale): void {
   });
   setTooltip(roamHighFiveBtn, s.tipRoamHighFive, 'H');
   setTooltip(roamCoffeeBtn, s.tipRoamCoffee, 'K');
+  stageResizer.title = s.stageResizerTitle;
+  stageResizer.setAttribute('aria-label', s.stageResizerTitle);
   setButtonContent(petCoffeeBtn, 'coffee', s.petActionCoffee);
   setTooltip(petCoffeeBtn, s.petActionCoffeeTitle);
   setButtonContent(petBallBtn, 'ball', s.petActionBall);
