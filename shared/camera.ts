@@ -8,6 +8,8 @@ export const FOLLOW_CAM_MIN_ZOOM = 1.5;
 export const CAMERA_ZOOM_STEP = 0.25;
 export const DEFAULT_SPOTLIGHT_SECS = 3.8;
 
+export type StageFitMode = 'contain' | 'cover';
+
 export type StageViewport = {
   cssW: number;
   cssH: number;
@@ -16,6 +18,7 @@ export type StageViewport = {
   baseScale: number;
   baseOriginX: number;
   baseOriginY: number;
+  fitMode?: StageFitMode;
 };
 
 export type CameraPose = {
@@ -64,16 +67,45 @@ export function clampPan(
   return [cx === 0 ? 0 : cx, cy === 0 ? 0 : cy];
 }
 
+export function maxPanForViewport(zoom: number, vp: StageViewport): [number, number] {
+  const z = clampZoom(zoom);
+  if (vp.fitMode === 'cover') {
+    const effScale = Math.max(1e-6, vp.baseScale * z);
+    const maxX = Math.max(0, (vp.designW - vp.cssW / effScale) * 0.5);
+    const maxY = Math.max(0, (vp.designH - vp.cssH / effScale) * 0.5);
+    return [maxX, maxY];
+  }
+  return maxPanForZoom(z, [vp.designW, vp.designH]);
+}
+
+export function clampPanForViewport(
+  panX: number,
+  panY: number,
+  zoom: number,
+  vp: StageViewport
+): [number, number] {
+  const [maxX, maxY] = maxPanForViewport(zoom, vp);
+  const safeX = typeof panX === 'number' && Number.isFinite(panX) ? panX : 0;
+  const safeY = typeof panY === 'number' && Number.isFinite(panY) ? panY : 0;
+  const cx = Math.max(-maxX, Math.min(maxX, safeX));
+  const cy = Math.max(-maxY, Math.min(maxY, safeY));
+  return [cx === 0 ? 0 : cx, cy === 0 ? 0 : cy];
+}
+
 export function createStageViewport(
   availW: number,
   availH: number,
-  designSize: readonly [number, number]
+  designSize: readonly [number, number],
+  fitMode: StageFitMode = 'contain'
 ): StageViewport {
   const designW = Math.max(1, Number.isFinite(designSize[0]) ? designSize[0] : 1376);
   const designH = Math.max(1, Number.isFinite(designSize[1]) ? designSize[1] : 768);
   const cssW = Math.max(1, Number.isFinite(availW) ? availW : 1);
   const cssH = Math.max(1, Number.isFinite(availH) ? availH : 1);
-  const baseScale = Math.min(cssW / designW, cssH / designH);
+  const baseScale =
+    fitMode === 'cover'
+      ? Math.max(cssW / designW, cssH / designH)
+      : Math.min(cssW / designW, cssH / designH);
   return {
     cssW,
     cssH,
@@ -82,6 +114,7 @@ export function createStageViewport(
     baseScale,
     baseOriginX: (cssW - designW * baseScale) * 0.5,
     baseOriginY: (cssH - designH * baseScale) * 0.5,
+    fitMode,
   };
 }
 
@@ -90,7 +123,7 @@ export function composeViewportTransform(
   cam: CameraPose
 ): ViewportTransform {
   const z = clampZoom(cam.zoom);
-  const [px, py] = clampPan(cam.panX, cam.panY, z, [vp.designW, vp.designH]);
+  const [px, py] = clampPanForViewport(cam.panX, cam.panY, z, vp);
   const scale = vp.baseScale * z;
   return {
     originX: vp.cssW * 0.5 - (vp.designW * 0.5 + px) * scale,
@@ -108,7 +141,7 @@ export function screenToWorld(
   cam: CameraPose
 ): [number, number] {
   const z = clampZoom(cam.zoom);
-  const [px, py] = clampPan(cam.panX, cam.panY, z, [vp.designW, vp.designH]);
+  const [px, py] = clampPanForViewport(cam.panX, cam.panY, z, vp);
   const effScale = Math.max(1e-6, vp.baseScale * z);
   return [
     vp.designW * 0.5 + px + (screenX - vp.cssW * 0.5) / effScale,
@@ -123,7 +156,7 @@ export function worldToScreen(
   cam: CameraPose
 ): [number, number] {
   const z = clampZoom(cam.zoom);
-  const [px, py] = clampPan(cam.panX, cam.panY, z, [vp.designW, vp.designH]);
+  const [px, py] = clampPanForViewport(cam.panX, cam.panY, z, vp);
   const effScale = vp.baseScale * z;
   return [
     vp.cssW * 0.5 + (worldX - (vp.designW * 0.5 + px)) * effScale,
@@ -253,7 +286,7 @@ export class CameraController {
     const effScale = Math.max(1e-6, vp.baseScale * z);
     const rawPanX = wx - vp.designW * 0.5 - (screenX - vp.cssW * 0.5) / effScale;
     const rawPanY = wy - vp.designH * 0.5 - (screenY - vp.cssH * 0.5) / effScale;
-    const [px, py] = clampPan(rawPanX, rawPanY, z, [vp.designW, vp.designH]);
+    const [px, py] = clampPanForViewport(rawPanX, rawPanY, z, vp);
 
     if (this.followBotId !== null && (Math.abs(px - this.targetPanX) > 1 || Math.abs(py - this.targetPanY) > 1)) {
       this.followBotId = null;
@@ -280,7 +313,7 @@ export class CameraController {
     const effScale = Math.max(1e-6, vp.baseScale * this.zoom);
     const nextPanX = this.panX - deltaScreenX / effScale;
     const nextPanY = this.panY - deltaScreenY / effScale;
-    const [px, py] = clampPan(nextPanX, nextPanY, this.targetZoom, [vp.designW, vp.designH]);
+    const [px, py] = clampPanForViewport(nextPanX, nextPanY, this.targetZoom, vp);
     this.targetPanX = px;
     this.targetPanY = py;
     if (immediate) {
@@ -360,7 +393,7 @@ export class CameraController {
     }
   }
 
-  step(dtSecs: number, designSize: readonly [number, number]): boolean {
+  step(dtSecs: number, designSize: readonly [number, number], vp?: StageViewport): boolean {
     const dt = Math.max(0, Math.min(0.25, Number.isFinite(dtSecs) ? dtSecs : 0));
     if (dt <= 0) return this.isAnimating();
 
@@ -372,7 +405,9 @@ export class CameraController {
     const nextPy = this.panY + (this.targetPanY - this.panY) * alpha;
     const snapX = Math.abs(this.targetPanX - nextPx) < 0.2 ? this.targetPanX : nextPx;
     const snapY = Math.abs(this.targetPanY - nextPy) < 0.2 ? this.targetPanY : nextPy;
-    const [clampedX, clampedY] = clampPan(snapX, snapY, this.zoom, designSize);
+    const [clampedX, clampedY] = vp
+      ? clampPanForViewport(snapX, snapY, this.zoom, vp)
+      : clampPan(snapX, snapY, this.zoom, designSize);
     this.panX = clampedX;
     this.panY = clampedY;
 
