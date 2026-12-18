@@ -1,5 +1,5 @@
-export type UiLocale = 'en' | 'ko';
-export type LanguageSetting = 'auto' | 'en' | 'ko';
+export type UiLocale = 'en' | 'ko' | 'zh';
+export type LanguageSetting = 'auto' | 'en' | 'ko' | 'zh';
 
 export type AtmosphereMode = 'auto' | 'day' | 'sunset' | 'night';
 export type AtmospherePhase = 'day' | 'sunset' | 'night';
@@ -251,6 +251,7 @@ export const VALID_LANGUAGE_SETTINGS: readonly LanguageSetting[] = [
   'auto',
   'en',
   'ko',
+  'zh',
 ] as const;
 
 export function isValidLanguageSetting(value: unknown): value is LanguageSetting {
@@ -741,6 +742,24 @@ export type BotActivityStatus =
   | { kind: 'Idle' };
 
 export function botStatusLabel(status: BotActivityStatus, locale: UiLocale = 'en'): string {
+  if (locale === 'zh') {
+    switch (status.kind) {
+      case 'Paused':
+        return '已暂停';
+      case 'NeedsOwner':
+        return '待你处理';
+      case 'Blocked':
+        return '已阻塞';
+      case 'WaitingAnswer':
+        return '等待回复';
+      case 'Working':
+        return '工作中';
+      case 'Error':
+        return '出错';
+      case 'Idle':
+        return '空闲';
+    }
+  }
   if (locale === 'ko') {
     switch (status.kind) {
       case 'Paused':

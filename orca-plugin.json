@@ -172,12 +172,14 @@
         "enum": [
           "auto",
           "en",
-          "ko"
+          "ko",
+          "zh"
         ],
         "enumLabels": [
           "Auto (Follow Orca)",
           "English",
-          "한국어"
+          "한국어",
+          "简体中文"
         ],
         "default": "auto",
         "description": "Display language for Bot World (auto follows Orca UI locale)"
