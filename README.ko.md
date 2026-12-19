@@ -4,7 +4,7 @@
 
 **Orca 봇과 실시간 서브 워커의 협업을 아이소메트릭 가상 사무실, 포켓 펫 테라리움, 방송용 크로마키 펫 바, 로컬 봇 RPG로 시각화합니다 — 기본 읽기 전용이며 외부 네트워크 통신이 없습니다.**
 
-![Version 1.1.0](https://img.shields.io/badge/version-1.1.0-2563eb) ![Orca >= 1.4.265](https://img.shields.io/badge/Orca-%3E%3D1.4.265-0f766e) ![License MIT](https://img.shields.io/badge/license-MIT-475569) ![Privacy First](https://img.shields.io/badge/privacy--first-zero%20external%20network-16a34a)
+![Version 1.1.1](https://img.shields.io/badge/version-1.1.1-2563eb) ![Orca >= 1.4.265](https://img.shields.io/badge/Orca-%3E%3D1.4.265-0f766e) ![License MIT](https://img.shields.io/badge/license-MIT-475569) ![Privacy First](https://img.shields.io/badge/privacy--first-zero%20external%20network-16a34a)
 
 ![Bot World live preview](assets/showcase/preview.gif)
 
@@ -122,7 +122,7 @@
 
 ## 보안 및 프라이버시 요약
 
-- **기본 읽기 전용 및 옵트인 쓰기**: CLI 조회는 `assertAllowedSubcommand()` 허용 목록(`execFile`, `shell: false`)으로만 실행하며, Git 히스토리 극장은 불투명 `repoId`와 `assertAllowedGitArgs()` 읽기 전용 `git` 명령(이메일 미수집)만 허용합니다. `allowQuickSend`(빠른 전송 및 1클릭 `결정 대기` 응답 — `orca agent send` 직접 전송 및 `orca bot chats open`/클립보드 폴백)와 `desktopNotifications`(`결정 대기` / `오류` / `멈춤 감시`)는 모두 기본값이 `false`이며, `workspace:write`는 `terminal.focus` / `workspace.open` 1클릭 이동과 폴백 포커스에만 사용합니다.
+- **기본 읽기 전용 및 옵트인 쓰기**: CLI 조회는 `assertAllowedSubcommand()` 허용 목록(`execFile`, `shell: false`, Windows `windowsHide: true`)으로만 실행하며, Git 히스토리 극장은 불투명 `repoId`와 `assertAllowedGitArgs()` 읽기 전용 `git` 명령(이메일 미수집)만 허용합니다. Windows에서는 고정 `%LOCALAPPDATA%`/`%ProgramFiles%` CLI 경로의 `orca.exe`만 검증(`PATH`·환경 변수 실행 경로 미신뢰, 심볼릭 링크·NTFS 정션 거부)하고 `buildMinimalSafeEnv()`는 최소 Windows 안전 변수(`APPDATA`, `SystemRoot`, 정제된 `PATH` 등)만 전달해 `ORCA_*`와 시크릿을 차단합니다. `allowQuickSend`(빠른 전송 및 1클릭 `결정 대기` 응답 — `orca agent send` 직접 전송 및 `orca bot chats open`/클립보드 폴백)와 `desktopNotifications`(`결정 대기` / `오류` / `멈춤 감시`)는 모두 기본값이 `false`이며, `workspace:write`는 `terminal.focus` / `workspace.open` 1클릭 이동과 폴백 포커스에만 사용합니다.
 - **외부 네트워크 통신 없음**: 격리된 에디터 프레임(`frame: "isolated"`)과 `connect-src 'none'` CSP를 적용해 오디오, 날씨 입자, PNG 포토 카드, 크리에이터 스튜디오 이미지 재인코딩, XP 저장이 전부 로컬에서 동작합니다.
 - **개인정보 마스킹 및 가림 모드**: 비밀 키, 토큰, 이메일, 카드번호, 12자리 AWS 계정 ID를 저장·렌더링 전에 마스킹하며 `botWorld.weeklyTrend`, `botWorld.rpg.v1`, `botWorld.creator.v1`, `botWorld.raid.v1`에는 개인정보를 저장하지 않습니다.
 - **XSS 방지 DOM**: `textContent`와 `createTextNode`만 사용해 렌더링합니다(`innerHTML`, `eval` 미사용).

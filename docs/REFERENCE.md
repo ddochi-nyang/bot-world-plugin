@@ -1,6 +1,6 @@
 [English README](../README.md) · [한국어 README](../README.ko.md) · **Full Reference**
 
-# Bot World Technical Reference (`v1.1.0`)
+# Bot World Technical Reference (`v1.1.1`)
 
 Complete reference for plugin settings, keyboard shortcuts, Bot RPG mechanics, security architecture, verification commands, and release history.
 
@@ -121,7 +121,7 @@ Bot World is built as a **read-only-by-default**, zero-egress plugin with strict
 
 - **Zero External Network (`connect-src 'none'`)**: Both `panel/index.html` and `editor/index.html` enforce `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';`, and the `.botworld` editor runs with `"frame": "isolated"`.
 - **XSS-Safe DOM**: Renders UI solely via `textContent` and `createTextNode` (`shared/dom.ts`), with zero `innerHTML` or `eval`.
-- **CLI Subcommand Allowlist & Safe Spawn**: Read-only polling runs via `execFile(..., { shell: false })` with `TRUSTED_ORCA_PATHS`, symlink/ownership checks, `buildMinimalSafeEnv()`, and `assertAllowedSubcommand()` permitting only:
+- **CLI Subcommand Allowlist & Safe Spawn**: Read-only polling runs via `execFile(..., { shell: false })` (with `windowsHide: true` on `win32`) using `TRUSTED_ORCA_PATHS` and symlink/ownership checks on macOS/Linux, fixed `%LOCALAPPDATA%`/`%ProgramFiles%` CLI `orca.exe` discovery (`verifyTrustedWindowsBinaryPath` rejecting `PATH`/env execution paths, non-`.exe` scripts, UNC/`..`, symlinks, and NTFS junctions) on Windows, `buildMinimalSafeEnv()` (case-insensitive minimal Windows allowlist such as `APPDATA`/`SystemRoot` with `ORCA_*` blocked and `PATH` sanitized), and `assertAllowedSubcommand()` permitting only:
   - `status --json`
   - `bot list --json`, `bot chats --bot <name> --all --json`, `bot item list --bot <name> [--all] --json`
   - `worktree ps --since <dur> --json`
@@ -155,7 +155,9 @@ orca plugin test . --json
 
 ---
 
-## Release History (`v0.1.0` → `v1.1.0`)
+## Release History (`v0.1.0` → `v1.1.1`)
+
+- **`v1.1.1`**: **Windows Offline Support & Patch Release (`#2`)** — added `win32` trusted `orca.exe` discovery and verification over fixed `%LOCALAPPDATA%` / `%ProgramFiles%` / `%ProgramW6432%` / `%USERPROFILE%` CLI paths (rejecting `PATH`/env execution overrides, non-`.exe` scripts, UNC/`..`, symlinks, and NTFS junctions, with `shell: false` and `windowsHide: true`), case-insensitive `buildMinimalSafeEnv()` Windows allowlist (`APPDATA`, `SystemRoot`, sanitized `PATH`, `ORCA_*` blocked), optional DI hooks for cross-platform `win32` regression testing, CRLF normalization in UI source assertions, and narrow Windows timer stabilization.
 
 - **`v1.1.0`**: **Boss Raid & Pomodoro Co-op** (`X`, `bossRaidMode`: 4 pixel bosses, `15m`/`25m`/`50m` Pomodoro sprints, bot event attacks & owner clicks, isolated Practice Boss, Web Audio raid cues, `botWorld.raid.v1` non-PII stats, 24h Digest integration); **Git History Theater** (`Y`: 30s commit timelapse via opaque `repoId` + read-only `git log --numstat` with `shell: false` and zero emails, 24-commit Demo reel, `0.5x`/`1x`/`2x`/`4x` playback & scrubber, Redact masking, mutual exclusion); and **Quick Send & Needs You 1-Click Delivery Fix (`#1`)** (direct `orca agent send --id orca_session_id:<id> --text=<value> --json` replacing terminal-dependent `orca orchestration send`, plus automatic `orca bot chats open --focus` / `workspace:write` focus & clipboard copy fallback).
 - **`v1.0.0`**: Zero-layout-shift fixed-size toolbar (2-row 440px panel · single-row 1280px editor) & performance engine (parallel CLI polling, unchanged-snapshot fingerprint IPC suppression, 12s inactive-UI backoff, `ResizeObserver`, `visibilitychange` pause, offscreen backdrop cache, `DPR <= 2`, 3-tier Pocket Pet throttling, JPEG backdrops); opt-in **Needs You 1-Click Decision Reply** (`buildItemReplyArgs` / `botWorld.replyNeedsOwnerItem`, `allowQuickSend` default `false`, instant in Demo); **Stuck Bot Watchdog** (`StuckWatchdogTracker`, `stuckThresholdMin` default `15`, desk `⏳` badge, detail banner, 15m-cooldown Redact-safe OS alerts); and 24h Digest (`I`) **Daily Standup Markdown Export**.

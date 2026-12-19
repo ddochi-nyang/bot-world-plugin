@@ -368,7 +368,9 @@ describe('BotWorld worker lifecycle & panel requests', () => {
 
     try {
       // Wait for async first poll to complete and emit stateUpdated
-      await new Promise((r) => setTimeout(r, 80));
+      for (let i = 0; i < 20 && !worker.posts.some((p) => p.event === 'botWorld.stateUpdated'); i++) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
       assert.ok(worker.posts.some((p) => p.event === 'botWorld.stateUpdated'));
 
       // Second tick generates events (Handoff, ToolChanged, etc.)
@@ -380,7 +382,13 @@ describe('BotWorld worker lifecycle & panel requests', () => {
       await worker.request('botWorld.setRedactMode', { redactMode: false });
       await workerOrca.settings.set('defaultTheme', 'corporate_office');
       await workerOrca.settings.set('redactMode', true);
-      await new Promise((r) => setTimeout(r, 25));
+      for (let i = 0; i < 20; i++) {
+        const current = await worker.request('botWorld.getState');
+        if (current.redactMode === true && current.activeTheme === 'corporate_office') {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 20));
+      }
       const afterSettings = await worker.request('botWorld.getState');
       assert.equal(afterSettings.redactMode, true);
       assert.equal(afterSettings.activeTheme, 'corporate_office');

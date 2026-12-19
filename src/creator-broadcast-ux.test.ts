@@ -375,7 +375,7 @@ describe('Bot World v0.9.0 — Creator Studio, Broadcast Bar, Hover Tooltips & A
       screenshots: unknown[];
       contributes: { settings: Array<{ key: string; enum?: string[]; default: unknown }> };
     };
-    assert.equal(manifest.version, '1.1.0');
+    assert.equal(manifest.version, '1.1.1');
     assert.equal(manifest.capabilities.length, 5);
     assert.equal(manifest.screenshots.length, 6);
     const vmSetting = manifest.contributes.settings.find((s) => s.key === 'viewMode');
@@ -865,8 +865,8 @@ describe('Bot World v0.9.0 — Creator Studio, Broadcast Bar, Hover Tooltips & A
     assert.equal(owner.x, xBefore);
 
     // Verify panel/main.ts and editor/main.ts wire clearKeys() & redacted quick pills
-    const panelSrc = fs.readFileSync(path.resolve('panel/main.ts'), 'utf8');
-    const editorSrc = fs.readFileSync(path.resolve('editor/main.ts'), 'utf8');
+    const panelSrc = fs.readFileSync(path.resolve('panel/main.ts'), 'utf8').replace(/\r\n/g, '\n');
+    const editorSrc = fs.readFileSync(path.resolve('editor/main.ts'), 'utf8').replace(/\r\n/g, '\n');
     assert.ok(panelSrc.includes('renderBotQuickPills(botStrip, {\n    snapshot: snap,\n    selectedBotId: state.selectedBotId,\n    redactMode,\n    botIndexMap,'));
     assert.ok(panelSrc.includes('ownerAvatar.clearKeys()'));
     assert.ok(editorSrc.includes('ownerAvatar.clearKeys()'));

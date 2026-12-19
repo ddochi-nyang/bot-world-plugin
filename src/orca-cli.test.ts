@@ -2,16 +2,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { assert, describe, test } from 'orca/testing';
 import {
+  type ExecFileFn,
   MAX_CLI_OUTPUT_BYTES,
   MAX_CLI_TIMEOUT_MS,
   OrcaCli,
   OrcaCliError,
+  type OrcaFsOps,
   assertAllowedSubcommand,
   buildItemReplyArgs,
   buildMinimalSafeEnv,
   buildOpenBotChatArgs,
   buildQuickSendArgs,
+  buildTrustedWindowsPaths,
   clampLimit,
+  discoverOrcaBinary,
   normalizeAgentSessionId,
   normalizeChatId,
   openBotChat,
@@ -89,27 +93,32 @@ describe('OrcaCli security & argument validation', () => {
   });
 
   test('scrubs sensitive session & credential environment variables', () => {
-    const env = buildMinimalSafeEnv({
-      PATH: '/usr/bin:/bin',
-      HOME: '/Users/tester',
-      TMPDIR: '/tmp',
-      LANG: 'en_US.UTF-8',
-      LC_ALL: 'en_US.UTF-8',
-      USER: 'tester',
-      ORCA_BOT_TOOLS_TOKEN: 'secret-bot-token',
-      ORCA_AGENT_SESSION_ID: 'sess-123',
-      ORCA_SESSION_ID: 'orca-sess',
-      ORCA_TERMINAL_ID: 'term-1',
-      ORCA_PANE_KEY: 'pane-1',
-      ORCA_CHAT_ID: 'chat-1',
-      ANTHROPIC_API_KEY: 'sk-' + 'ant-secret',
-      OPENAI_API_KEY: 'sk-' + 'openai-secret',
-      GEMINI_API_KEY: 'AIza' + '-secret',
-      AWS_SECRET_ACCESS_KEY: 'aws-secret',
-      GITHUB_TOKEN: 'ghp' + '_secret',
-      GH_TOKEN: 'gho' + '_secret',
-      SLACK_BOT_TOKEN: 'xoxb' + '-secret',
-    });
+    const posixEnvOptions =
+      process.platform === 'win32' ? { platform: 'linux', delimiter: ':' } : undefined;
+    const env = buildMinimalSafeEnv(
+      {
+        PATH: '/usr/bin:/bin',
+        HOME: '/Users/tester',
+        TMPDIR: '/tmp',
+        LANG: 'en_US.UTF-8',
+        LC_ALL: 'en_US.UTF-8',
+        USER: 'tester',
+        ORCA_BOT_TOOLS_TOKEN: 'secret-bot-token',
+        ORCA_AGENT_SESSION_ID: 'sess-123',
+        ORCA_SESSION_ID: 'orca-sess',
+        ORCA_TERMINAL_ID: 'term-1',
+        ORCA_PANE_KEY: 'pane-1',
+        ORCA_CHAT_ID: 'chat-1',
+        ANTHROPIC_API_KEY: 'sk-' + 'ant-secret',
+        OPENAI_API_KEY: 'sk-' + 'openai-secret',
+        GEMINI_API_KEY: 'AIza' + '-secret',
+        AWS_SECRET_ACCESS_KEY: 'aws-secret',
+        GITHUB_TOKEN: 'ghp' + '_secret',
+        GH_TOKEN: 'gho' + '_secret',
+        SLACK_BOT_TOKEN: 'xoxb' + '-secret',
+      },
+      posixEnvOptions
+    );
 
     assert.deepEqual(Object.keys(env).sort(), ['HOME', 'LANG', 'LC_ALL', 'PATH', 'TMPDIR', 'USER']);
     assert.equal(env.ORCA_BOT_TOOLS_TOKEN, undefined);
@@ -119,6 +128,9 @@ describe('OrcaCli security & argument validation', () => {
   });
 
   test('rejects world-writable binaries and untrusted symlinks', () => {
+    if (process.platform === 'win32') {
+      return;
+    }
     const tmpDir = fs.mkdtempSync(path.join(process.cwd(), '.tmp-cli-test-'));
     try {
       const goodBin = path.join(tmpDir, 'orca');
@@ -129,11 +141,11 @@ describe('OrcaCli security & argument validation', () => {
       assert.equal(verifyTrustedBinaryPath(goodBin), null);
 
       // Allowed path check with explicit allowlist & prefix
-      assert.equal(verifyTrustedBinaryPath(goodBin, [goodBin], [tmpDir + '/']), goodBin);
+      assert.equal(verifyTrustedBinaryPath(goodBin, [goodBin], [tmpDir + path.sep]), goodBin);
 
       // World-writable binary must be rejected
       fs.chmodSync(goodBin, 0o777);
-      assert.equal(verifyTrustedBinaryPath(goodBin, [goodBin], [tmpDir + '/']), null);
+      assert.equal(verifyTrustedBinaryPath(goodBin, [goodBin], [tmpDir + path.sep]), null);
       fs.chmodSync(goodBin, 0o755);
 
       // Binary or symlink target under a world-writable ancestor directory must be rejected
@@ -146,11 +158,11 @@ describe('OrcaCli security & argument validation', () => {
       const nestedBin = path.join(safeChildDir, 'orca');
       fs.writeFileSync(nestedBin, '#!/bin/sh\necho ok\n');
       fs.chmodSync(nestedBin, 0o755);
-      assert.equal(verifyTrustedBinaryPath(nestedBin, [nestedBin], [tmpDir + '/']), null);
+      assert.equal(verifyTrustedBinaryPath(nestedBin, [nestedBin], [tmpDir + path.sep]), null);
 
       const nestedLink = path.join(tmpDir, 'orca-ww-ancestor-link');
       fs.symlinkSync(nestedBin, nestedLink);
-      assert.equal(verifyTrustedBinaryPath(nestedLink, [nestedLink], [tmpDir + '/']), null);
+      assert.equal(verifyTrustedBinaryPath(nestedLink, [nestedLink], [tmpDir + path.sep]), null);
 
       // Symlink pointing outside trusted prefix must be rejected
       const outsideDir = fs.mkdtempSync(path.join(process.cwd(), '.tmp-cli-outside-'));
@@ -160,7 +172,7 @@ describe('OrcaCli security & argument validation', () => {
         fs.chmodSync(outsideTarget, 0o755);
         const symlinkPath = path.join(tmpDir, 'orca-link');
         fs.symlinkSync(outsideTarget, symlinkPath);
-        assert.equal(verifyTrustedBinaryPath(symlinkPath, [symlinkPath], [tmpDir + '/']), null);
+        assert.equal(verifyTrustedBinaryPath(symlinkPath, [symlinkPath], [tmpDir + path.sep]), null);
       } finally {
         fs.rmSync(outsideDir, { recursive: true, force: true });
       }
@@ -174,7 +186,10 @@ describe('OrcaCli security & argument validation', () => {
     let seenEnvKeys: string[] = [];
     const cli = new OrcaCli({
       timeoutMs: 99_999,
-      env: buildMinimalSafeEnv({ PATH: '/usr/bin', AWS_SECRET_ACCESS_KEY: 'secret' }),
+      env: buildMinimalSafeEnv(
+        { PATH: '/usr/bin', AWS_SECRET_ACCESS_KEY: 'secret' },
+        process.platform === 'win32' ? { platform: 'linux', delimiter: ':' } : undefined
+      ),
       runner: async (_bin, _args, opts) => {
         seenTimeout = opts.timeoutMs;
         seenEnvKeys = Object.keys(opts.env);
@@ -208,10 +223,13 @@ describe('OrcaCli security & argument validation', () => {
 
   test('enforces group-writable check, PATH sanitization, strict cursor validation, and concurrency cap <= 4', async () => {
     // PATH strips empty segments and relative paths
-    const env = buildMinimalSafeEnv({
-      PATH: '/usr/bin::.:../bin:/bin:relative/dir',
-      HOME: '/Users/tester',
-    });
+    const env = buildMinimalSafeEnv(
+      {
+        PATH: '/usr/bin::.:../bin:/bin:relative/dir',
+        HOME: '/Users/tester',
+      },
+      process.platform === 'win32' ? { platform: 'linux', delimiter: ':' } : undefined
+    );
     assert.equal(env.PATH, '/usr/bin:/bin');
 
     // validateCursor trims and blocks flags/spaces/disallowed chars
@@ -220,17 +238,19 @@ describe('OrcaCli security & argument validation', () => {
       assert.throws(() => validateCursor(badCursor), isOrcaCliError);
     }
 
-    // group-writable binary is rejected
-    const tmpDir = fs.mkdtempSync(path.join(process.cwd(), '.tmp-cli-gw-test-'));
-    try {
-      const bin = path.join(tmpDir, 'orca');
-      fs.writeFileSync(bin, '#!/bin/sh\necho ok\n');
-      fs.chmodSync(bin, 0o775);
-      assert.equal(verifyTrustedBinaryPath(bin, [bin], [tmpDir + '/']), null);
-      fs.chmodSync(bin, 0o755);
-      assert.equal(verifyTrustedBinaryPath(bin, [bin], [tmpDir + '/']), bin);
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+    // group-writable binary is rejected (POSIX-only chmod/uid/mode check)
+    if (process.platform !== 'win32') {
+      const tmpDir = fs.mkdtempSync(path.join(process.cwd(), '.tmp-cli-gw-test-'));
+      try {
+        const bin = path.join(tmpDir, 'orca');
+        fs.writeFileSync(bin, '#!/bin/sh\necho ok\n');
+        fs.chmodSync(bin, 0o775);
+        assert.equal(verifyTrustedBinaryPath(bin, [bin], [tmpDir + path.sep]), null);
+        fs.chmodSync(bin, 0o755);
+        assert.equal(verifyTrustedBinaryPath(bin, [bin], [tmpDir + path.sep]), bin);
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
     }
 
     // Slot hand-off keeps activeCount <= 4 even under 12 simultaneous requests
@@ -415,5 +435,314 @@ describe('OrcaCli security & argument validation', () => {
         err.safeCode === 'chat_open_failed' &&
         !err.message.includes('/Users/')
     );
+  });
+
+  test('win32 discoverOrcaBinary & verifyTrustedBinaryPath allow trusted .exe paths and reject untrusted/symlink/junction/script targets', () => {
+    const createMockWinFs = (
+      entries: Record<string, { isFile?: boolean; isSymlink?: boolean; realpath?: string; mode?: number }>
+    ): OrcaFsOps => {
+      const byLower = new Map<
+        string,
+        { key: string; isFile?: boolean; isSymlink?: boolean; realpath?: string; mode?: number }
+      >();
+      for (const [k, v] of Object.entries(entries)) {
+        byLower.set(path.win32.resolve(k).toLowerCase(), { key: k, ...v });
+      }
+      const getEntry = (p: string) => {
+        const hit = byLower.get(path.win32.resolve(p).toLowerCase());
+        if (!hit) {
+          const err = new Error(`ENOENT: ${p}`) as NodeJS.ErrnoException;
+          err.code = 'ENOENT';
+          throw err;
+        }
+        return hit;
+      };
+      return {
+        lstatSync: (p) => {
+          const e = getEntry(p);
+          const isSymlink = e.isSymlink ?? false;
+          const isFile = e.isFile ?? !isSymlink;
+          return {
+            mode: e.mode ?? 0o666, // Intentionally non-0o111 & world-writable in POSIX bits to verify win32 skips POSIX mode checks
+            isFile: () => isFile,
+            isDirectory: () => false,
+            isSymbolicLink: () => isSymlink,
+          };
+        },
+        statSync: (p) => {
+          const e = getEntry(p);
+          return {
+            mode: e.mode ?? 0o666,
+            isFile: () => e.isFile ?? true,
+            isDirectory: () => false,
+            isSymbolicLink: () => false,
+          };
+        },
+        realpathSync: (p) => {
+          const e = getEntry(p);
+          return e.realpath ?? e.key;
+        },
+      };
+    };
+
+    const winEnv: NodeJS.ProcessEnv = {
+      LocalAppData: 'C:\\Users\\Alice\\AppData\\Local',
+      ProgramFiles: 'C:\\Program Files',
+      ProgramW6432: 'C:\\Program Files',
+      UserProfile: 'C:\\Users\\Alice',
+      PATH: 'C:\\Evil\\bin;C:\\Windows\\System32',
+      PATHEXT: '.COM;.EXE;.BAT;.CMD',
+      ORCA_CLI_COMMAND: 'C:\\Evil\\orca.exe',
+      ORCA_BOT_TOOLS_TOKEN: 'secret-token',
+    };
+
+    // Case-insensitive deduplication removes duplicate ProgramW6432 / USERPROFILE entries
+    const trustedPaths = buildTrustedWindowsPaths(winEnv);
+    assert.equal(trustedPaths.length, 6);
+
+    // 1) All 3 primary trusted paths succeed
+    const primaryPaths = [
+      'C:\\Users\\Alice\\AppData\\Local\\Programs\\Orca\\resources\\bin\\orca.exe',
+      'C:\\Users\\Alice\\AppData\\Local\\Orca\\bin\\orca.exe',
+      'C:\\Program Files\\Orca\\resources\\bin\\orca.exe',
+    ];
+    for (const p of primaryPaths) {
+      const fsOps = createMockWinFs({ [p]: { isFile: true } });
+      assert.equal(discoverOrcaBinary({ platform: 'win32', env: winEnv, fsOps }), p);
+      // Case-insensitive candidate verification
+      assert.equal(
+        verifyTrustedBinaryPath(p.toLowerCase(), undefined, undefined, {
+          platform: 'win32',
+          env: winEnv,
+          fsOps,
+        }),
+        p
+      );
+    }
+
+    // 2) Rejects PATH binary, ORCA_CLI_COMMAND, parent GUI Orca.exe, .cmd/.bat/.ps1/no-ext, UNC, .., symlink, and NTFS junction
+    const evilCandidates = [
+      'C:\\Evil\\bin\\orca.exe',
+      'C:\\Evil\\orca.exe',
+      'C:\\Users\\Alice\\AppData\\Local\\Programs\\Orca\\Orca.exe',
+      'C:\\Users\\Alice\\AppData\\Local\\Programs\\Orca\\resources\\bin\\orca.cmd',
+      'C:\\Users\\Alice\\AppData\\Local\\Programs\\Orca\\resources\\bin\\orca.bat',
+      'C:\\Users\\Alice\\AppData\\Local\\Programs\\Orca\\resources\\bin\\orca.ps1',
+      'C:\\Users\\Alice\\AppData\\Local\\Programs\\Orca\\resources\\bin\\orca',
+      '\\\\server\\share\\Orca\\bin\\orca.exe',
+      '//server/share/Orca/bin/orca.exe',
+      'C:\\Users\\Alice\\AppData\\Local\\..\\Evil\\orca.exe',
+      'C:\\Users\\Alice\\AppData\\Local\\Programs\\Orca\\resources\\bin\\orca.exe\0.txt',
+      'C:/Users/Alice/AppData/Local/Programs/Orca/resources/bin/orca.exe',
+    ];
+    for (const bad of evilCandidates) {
+      const fsOps = createMockWinFs({ [bad]: { isFile: true } });
+      assert.equal(discoverOrcaBinary({ platform: 'win32', env: winEnv, fsOps }), null);
+      assert.equal(
+        verifyTrustedBinaryPath(bad, [bad], ['C:\\Users\\Alice\\AppData\\Local\\Programs\\Orca\\resources\\bin\\'], {
+          platform: 'win32',
+          env: winEnv,
+          fsOps,
+        }),
+        bad.toLowerCase().endsWith('.exe') &&
+          /^[A-Za-z]:\\/.test(bad) &&
+          !bad.includes('\0') &&
+          !bad.includes('\\\\') &&
+          !bad.includes('//') &&
+          !bad.split(/[\\/]/).includes('..') &&
+          bad.toLowerCase().startsWith('c:\\users\\alice\\appdata\\local\\programs\\orca\\resources\\bin\\')
+          ? bad
+          : null
+      );
+      // With default trusted env allowlist, ALL of them must be null
+      assert.equal(
+        verifyTrustedBinaryPath(bad, undefined, undefined, {
+          platform: 'win32',
+          env: winEnv,
+          fsOps,
+        }),
+        null
+      );
+    }
+
+    // Symlink rejected
+    const trustedBin = primaryPaths[0];
+    const symlinkFs = createMockWinFs({
+      [trustedBin]: { isFile: false, isSymlink: true, realpath: trustedBin },
+    });
+    assert.equal(discoverOrcaBinary({ platform: 'win32', env: winEnv, fsOps: symlinkFs }), null);
+
+    // NTFS directory junction (lstat.isFile() === true & !isSymbolicLink(), but realpath resolves elsewhere) rejected
+    const junctionFs = createMockWinFs({
+      [trustedBin]: {
+        isFile: true,
+        isSymlink: false,
+        realpath: 'C:\\Temp\\Evil\\orca.exe',
+      },
+    });
+    assert.equal(discoverOrcaBinary({ platform: 'win32', env: winEnv, fsOps: junctionFs }), null);
+
+    // Prefix boundary mismatch (bin2 vs bin) rejected
+    const bin2Path = 'C:\\Users\\Alice\\AppData\\Local\\Programs\\Orca\\resources\\bin2\\orca.exe';
+    const boundaryFs = createMockWinFs({ [bin2Path]: { isFile: true } });
+    assert.equal(
+      verifyTrustedBinaryPath(
+        bin2Path,
+        [bin2Path],
+        ['C:\\Users\\Alice\\AppData\\Local\\Programs\\Orca\\resources\\bin'],
+        { platform: 'win32', env: winEnv, fsOps: boundaryFs }
+      ),
+      null
+    );
+
+    // Untrusted env base paths (UNC / ..) are ignored during discovery
+    const poisonedFs = createMockWinFs({
+      'C:\\Evil\\Programs\\Orca\\resources\\bin\\orca.exe': { isFile: true },
+    });
+    assert.equal(
+      discoverOrcaBinary({
+        platform: 'win32',
+        env: {
+          LOCALAPPDATA: '\\\\evil\\share',
+          ProgramFiles: 'C:\\Program Files\\..\\Evil',
+          USERPROFILE: 'C:/Users/Alice',
+          ORCA_CLI_COMMAND: 'C:\\Evil\\Programs\\Orca\\resources\\bin\\orca.exe',
+        },
+        fsOps: poisonedFs,
+      }),
+      null
+    );
+  });
+
+  test('win32 buildMinimalSafeEnv handles case-insensitive keys, filters Windows PATH, and scrubs ORCA_* and secrets', () => {
+    const safeEnv = buildMinimalSafeEnv(
+      {
+        AppData: 'C:\\Users\\Alice\\AppData\\Roaming',
+        localappdata: 'C:\\Users\\Alice\\AppData\\Local',
+        UserProfile: 'C:\\Users\\Alice',
+        HOMEDRIVE: 'C:',
+        HOMEPATH: '\\Users\\Alice',
+        SystemRoot: 'C:\\Windows',
+        windir: 'C:\\Windows',
+        temp: 'C:\\Users\\Alice\\AppData\\Local\\Temp',
+        TMP: 'C:\\Users\\Alice\\AppData\\Local\\Temp',
+        LANG: 'ko_KR.UTF-8',
+        LC_ALL: 'en_US.UTF-8',
+        USER: 'Alice',
+        HOME: 'C:\\Users\\Alice',
+        TMPDIR: 'C:\\Temp',
+        Path: 'C:\\Windows\\System32;;.;..\\evil;relative\\dir;\\\\evil\\share\\bin;//evil/share;C:\\a\\..\\b;C:/slash;C:\\Program Files\\Orca\\bin',
+        ORCA_BOT_TOOLS_TOKEN: 'secret-bot-token',
+        ORCA_SESSION_ID: 'orca-sess',
+        ORCA_CLI_COMMAND: 'C:\\Evil\\orca.exe',
+        ANTHROPIC_API_KEY: 'sk-' + 'ant-secret',
+        AWS_SECRET_ACCESS_KEY: 'aws-secret',
+        GH_TOKEN: 'gho' + '_secret',
+      },
+      { platform: 'win32' }
+    );
+
+    assert.equal(safeEnv.APPDATA, 'C:\\Users\\Alice\\AppData\\Roaming');
+    assert.equal(safeEnv.LOCALAPPDATA, 'C:\\Users\\Alice\\AppData\\Local');
+    assert.equal(safeEnv.USERPROFILE, 'C:\\Users\\Alice');
+    assert.equal(safeEnv.HOMEDRIVE, 'C:');
+    assert.equal(safeEnv.HOMEPATH, '\\Users\\Alice');
+    assert.equal(safeEnv.SystemRoot, 'C:\\Windows');
+    assert.equal(safeEnv.WINDIR, 'C:\\Windows');
+    assert.equal(safeEnv.TEMP, 'C:\\Users\\Alice\\AppData\\Local\\Temp');
+    assert.equal(safeEnv.TMP, 'C:\\Users\\Alice\\AppData\\Local\\Temp');
+    assert.equal(safeEnv.PATH, 'C:\\Windows\\System32;C:\\Program Files\\Orca\\bin');
+    assert.equal(safeEnv.ORCA_BOT_TOOLS_TOKEN, undefined);
+    assert.equal(safeEnv.ORCA_SESSION_ID, undefined);
+    assert.equal(safeEnv.ORCA_CLI_COMMAND, undefined);
+    assert.equal(safeEnv.ANTHROPIC_API_KEY, undefined);
+    assert.equal(safeEnv.AWS_SECRET_ACCESS_KEY, undefined);
+    assert.equal(safeEnv.GH_TOKEN, undefined);
+  });
+
+  test('OrcaCli win32 integration invokes discovered orca.exe for status() and botList() with APPDATA, scrubbed ORCA_*, shell=false, windowsHide=true', async () => {
+    const trustedExe = 'C:\\Users\\Alice\\AppData\\Local\\Programs\\Orca\\resources\\bin\\orca.exe';
+    const fsOps: OrcaFsOps = {
+      lstatSync: (p) => {
+        if (path.win32.resolve(p).toLowerCase() !== trustedExe.toLowerCase()) {
+          throw new Error('ENOENT');
+        }
+        return {
+          mode: 0o666,
+          isFile: () => true,
+          isDirectory: () => false,
+          isSymbolicLink: () => false,
+        };
+      },
+      statSync: (p) => {
+        if (path.win32.resolve(p).toLowerCase() !== trustedExe.toLowerCase()) {
+          throw new Error('ENOENT');
+        }
+        return {
+          mode: 0o666,
+          isFile: () => true,
+          isDirectory: () => false,
+          isSymbolicLink: () => false,
+        };
+      },
+      realpathSync: () => trustedExe,
+    };
+
+    const calls: Array<{
+      bin: string;
+      args: readonly string[];
+      shell: boolean | undefined;
+      windowsHide: boolean | undefined;
+      env: Record<string, string> | undefined;
+    }> = [];
+
+    const cli = new OrcaCli({
+      platform: 'win32',
+      sourceEnv: {
+        AppData: 'C:\\Users\\Alice\\AppData\\Roaming',
+        LocalAppData: 'C:\\Users\\Alice\\AppData\\Local',
+        SystemRoot: 'C:\\Windows',
+        Path: 'C:\\Windows\\System32;\\\\evil\\share',
+        ORCA_BOT_TOOLS_TOKEN: 'secret-token',
+        ORCA_SESSION_ID: 'sess-123',
+        GITHUB_TOKEN: 'ghp' + '_secret',
+      },
+      fsOps,
+      execFileFn: ((bin, args, opts, cb) => {
+        calls.push({
+          bin,
+          args,
+          shell: opts.shell,
+          windowsHide: opts.windowsHide,
+          env: opts.env,
+        });
+        const payload =
+          args[0] === 'status'
+            ? { ok: true, result: { runtime: { state: 'ready', reachable: true } } }
+            : { ok: true, result: { bots: [] } };
+        cb(null, JSON.stringify(payload), '');
+      }) as ExecFileFn,
+    });
+
+    const statusRes = await cli.status();
+    const botListRes = await cli.botList();
+
+    assert.equal(statusRes.ok, true);
+    assert.equal(botListRes.ok, true);
+    assert.equal(calls.length, 2);
+
+    assert.deepEqual(calls[0].args, ['status', '--json']);
+    assert.deepEqual(calls[1].args, ['bot', 'list', '--json']);
+
+    for (const call of calls) {
+      assert.equal(call.bin, trustedExe);
+      assert.equal(call.shell, false);
+      assert.equal(call.windowsHide, true);
+      assert.equal(call.env?.APPDATA, 'C:\\Users\\Alice\\AppData\\Roaming');
+      assert.equal(call.env?.PATH, 'C:\\Windows\\System32');
+      assert.equal(call.env?.ORCA_BOT_TOOLS_TOKEN, undefined);
+      assert.equal(call.env?.ORCA_SESSION_ID, undefined);
+      assert.equal(call.env?.GITHUB_TOKEN, undefined);
+    }
   });
 });

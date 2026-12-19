@@ -24,6 +24,94 @@ const SAFE_ENV_KEYS: readonly string[] = [
   'USER',
 ] as const;
 
+const WINDOWS_SAFE_ENV_KEYS: readonly string[] = [
+  'PATH',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'USERPROFILE',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'SystemRoot',
+  'WINDIR',
+  'TEMP',
+  'TMP',
+  'LANG',
+  'LC_ALL',
+  'USER',
+  'HOME',
+  'TMPDIR',
+] as const;
+
+const WINDOWS_TRUSTED_PATH_SPECS: ReadonlyArray<{
+  envVar: string;
+  subpaths: ReadonlyArray<readonly string[]>;
+}> = [
+  {
+    envVar: 'LOCALAPPDATA',
+    subpaths: [
+      ['Programs', 'Orca', 'resources', 'bin', 'orca.exe'],
+      ['Orca', 'bin', 'orca.exe'],
+      ['Orca', 'resources', 'bin', 'orca.exe'],
+    ],
+  },
+  {
+    envVar: 'ProgramFiles',
+    subpaths: [
+      ['Orca', 'resources', 'bin', 'orca.exe'],
+      ['Orca', 'bin', 'orca.exe'],
+    ],
+  },
+  {
+    envVar: 'ProgramW6432',
+    subpaths: [
+      ['Orca', 'resources', 'bin', 'orca.exe'],
+      ['Orca', 'bin', 'orca.exe'],
+    ],
+  },
+  {
+    envVar: 'USERPROFILE',
+    subpaths: [
+      ['AppData', 'Local', 'Programs', 'Orca', 'resources', 'bin', 'orca.exe'],
+      ['AppData', 'Local', 'Orca', 'bin', 'orca.exe'],
+      ['.orca', 'bin', 'orca.exe'],
+    ],
+  },
+];
+
+const WINDOWS_DRIVE_ABS_RE = /^[A-Za-z]:\\/;
+
+export type OrcaStatLike = {
+  readonly mode: number;
+  readonly uid?: number;
+  readonly gid?: number;
+  isFile(): boolean;
+  isDirectory(): boolean;
+  isSymbolicLink(): boolean;
+};
+
+export type OrcaFsOps = {
+  lstatSync: (p: string) => OrcaStatLike;
+  statSync: (p: string) => OrcaStatLike;
+  realpathSync: (p: string) => string;
+};
+
+export type SafeEnvOptions = {
+  platform?: string;
+  delimiter?: string;
+};
+
+export type BinaryDiscoveryOptions = {
+  platform?: string;
+  env?: NodeJS.ProcessEnv;
+  fsOps?: OrcaFsOps;
+};
+
+const defaultFsOps: OrcaFsOps = {
+  lstatSync: (p: string) => fs.lstatSync(p),
+  statSync: (p: string) => fs.statSync(p),
+  realpathSync: (p: string) => fs.realpathSync(p),
+};
+
 export const MAX_CLI_TIMEOUT_MS = 8_000;
 export const DEFAULT_CLI_TIMEOUT_MS = 4_000;
 export const MAX_CLI_OUTPUT_BYTES = 2 * 1024 * 1024;
@@ -56,8 +144,12 @@ export type CliRunner = (
     maxBufferBytes: number;
     env: Record<string, string>;
     signal?: AbortSignal;
+    shell?: false;
+    windowsHide?: boolean;
   }
 ) => Promise<CliRunnerResult>;
+
+export type ExecFileFn = typeof execFile;
 
 export class OrcaCliError extends Error {
   readonly code:
@@ -93,9 +185,71 @@ export class OrcaCliError extends Error {
   }
 }
 
+function getEnvCaseInsensitive(
+  sourceEnv: NodeJS.ProcessEnv,
+  targetKey: string
+): string | undefined {
+  const exact = sourceEnv[targetKey];
+  if (typeof exact === 'string') {
+    return exact;
+  }
+  const targetLower = targetKey.toLowerCase();
+  for (const [key, value] of Object.entries(sourceEnv)) {
+    if (key.toLowerCase() === targetLower && typeof value === 'string') {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+function isValidWindowsPathFormat(val: unknown): val is string {
+  if (typeof val !== 'string' || val.length === 0) {
+    return false;
+  }
+  if (val.includes('\0')) {
+    return false;
+  }
+  if (val.includes('\\\\') || val.includes('//')) {
+    return false;
+  }
+  if (!path.win32.isAbsolute(val) || !WINDOWS_DRIVE_ABS_RE.test(val)) {
+    return false;
+  }
+  const segments = val.split(/[\\/]/);
+  if (segments.includes('..')) {
+    return false;
+  }
+  return true;
+}
+
 export function buildMinimalSafeEnv(
-  sourceEnv: NodeJS.ProcessEnv = process.env
+  sourceEnv: NodeJS.ProcessEnv = process.env,
+  options?: SafeEnvOptions
 ): Record<string, string> {
+  const platform = options?.platform ?? process.platform;
+  if (platform === 'win32') {
+    const delimiter = options?.delimiter ?? ';';
+    const safe: Record<string, string> = {};
+    for (const key of WINDOWS_SAFE_ENV_KEYS) {
+      const val = getEnvCaseInsensitive(sourceEnv, key);
+      if (typeof val !== 'string' || val.length === 0 || val.includes('\0')) {
+        continue;
+      }
+      if (key === 'PATH') {
+        const filtered = val
+          .split(delimiter)
+          .filter((seg) => isValidWindowsPathFormat(seg));
+        if (filtered.length > 0) {
+          safe.PATH = filtered.join(delimiter);
+        }
+        continue;
+      }
+      safe[key] = val;
+    }
+    return safe;
+  }
+
+  const delimiter = options?.delimiter ?? path.delimiter;
   const safe: Record<string, string> = {};
   for (const key of SAFE_ENV_KEYS) {
     const val = sourceEnv[key];
@@ -104,10 +258,10 @@ export function buildMinimalSafeEnv(
     }
     if (key === 'PATH') {
       const filtered = val
-        .split(path.delimiter)
+        .split(delimiter)
         .filter((seg) => seg.length > 0 && seg.startsWith('/'));
       if (filtered.length > 0) {
-        safe[key] = filtered.join(path.delimiter);
+        safe[key] = filtered.join(delimiter);
       }
       continue;
     }
@@ -128,12 +282,15 @@ function isExecutable(mode: number): boolean {
   return (mode & 0o111) !== 0;
 }
 
-function isTrustedOwnerUid(uid: number): boolean {
+function isTrustedOwnerUid(uid: number | undefined): boolean {
+  if (typeof uid !== 'number') {
+    return false;
+  }
   const currentUid = typeof process.getuid === 'function' ? process.getuid() : null;
   return uid === 0 || (currentUid !== null && uid === currentUid);
 }
 
-function isTrustedDirectoryMode(dirPath: string, stat: fs.Stats): boolean {
+function isTrustedDirectoryMode(dirPath: string, stat: OrcaStatLike): boolean {
   if (!stat.isDirectory() || isWorldWritable(stat.mode)) {
     return false;
   }
@@ -162,10 +319,13 @@ function isTrustedDirectoryMode(dirPath: string, stat: fs.Stats): boolean {
   return false;
 }
 
-function hasSafeRealpathAncestors(resolvedTargetPath: string): boolean {
+function hasSafeRealpathAncestors(
+  resolvedTargetPath: string,
+  fsOps: OrcaFsOps = defaultFsOps
+): boolean {
   let dir = path.dirname(resolvedTargetPath);
   for (;;) {
-    const dirStat = fs.lstatSync(dir);
+    const dirStat = fsOps.lstatSync(dir);
     if (isWorldWritable(dirStat.mode)) {
       return false;
     }
@@ -178,21 +338,135 @@ function hasSafeRealpathAncestors(resolvedTargetPath: string): boolean {
   return true;
 }
 
+export function buildTrustedWindowsPaths(
+  sourceEnv: NodeJS.ProcessEnv = process.env
+): string[] {
+  const results: string[] = [];
+  const seen = new Set<string>();
+  for (const spec of WINDOWS_TRUSTED_PATH_SPECS) {
+    const baseVal = getEnvCaseInsensitive(sourceEnv, spec.envVar);
+    if (!isValidWindowsPathFormat(baseVal)) {
+      continue;
+    }
+    const normalizedBase = path.win32.resolve(baseVal);
+    for (const segments of spec.subpaths) {
+      const fullPath = path.win32.resolve(normalizedBase, ...segments);
+      const key = fullPath.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        results.push(fullPath);
+      }
+    }
+  }
+  return results;
+}
+
+function buildTrustedWindowsPrefixes(paths: readonly string[]): string[] {
+  const prefixes: string[] = [];
+  const seen = new Set<string>();
+  for (const p of paths) {
+    if (!isValidWindowsPathFormat(p)) {
+      continue;
+    }
+    const dir = path.win32.dirname(path.win32.resolve(p));
+    const boundary = dir.endsWith('\\') ? dir : `${dir}\\`;
+    const key = boundary.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      prefixes.push(boundary);
+    }
+  }
+  return prefixes;
+}
+
+export function verifyTrustedWindowsBinaryPath(
+  candidate: string,
+  allowedPaths?: readonly string[],
+  trustedPrefixes?: readonly string[],
+  options?: BinaryDiscoveryOptions
+): string | null {
+  if (!isValidWindowsPathFormat(candidate)) {
+    return null;
+  }
+  if (!candidate.toLowerCase().endsWith('.exe')) {
+    return null;
+  }
+
+  const sourceEnv = options?.env ?? process.env;
+  const envPaths = buildTrustedWindowsPaths(sourceEnv);
+  const effectiveAllowed = allowedPaths ?? envPaths;
+  const effectivePrefixes = trustedPrefixes ?? buildTrustedWindowsPrefixes(envPaths);
+  const fsOps = options?.fsOps ?? defaultFsOps;
+
+  const normalizedCandidate = path.win32.resolve(candidate);
+  const normalizedCandidateLower = normalizedCandidate.toLowerCase();
+
+  const isAllowed = effectiveAllowed.some(
+    (allowed) =>
+      isValidWindowsPathFormat(allowed) &&
+      path.win32.resolve(allowed).toLowerCase() === normalizedCandidateLower
+  );
+  if (!isAllowed) {
+    return null;
+  }
+
+  try {
+    const lstat = fsOps.lstatSync(normalizedCandidate);
+    if (!lstat.isFile() || lstat.isSymbolicLink()) {
+      return null;
+    }
+    const rawRealpath = fsOps.realpathSync(normalizedCandidate);
+    if (!isValidWindowsPathFormat(rawRealpath)) {
+      return null;
+    }
+    const normalizedRealpath = path.win32.resolve(rawRealpath);
+    if (normalizedRealpath.toLowerCase() !== normalizedCandidateLower) {
+      return null;
+    }
+    const inTrustedPrefix = effectivePrefixes.some((prefix) => {
+      if (!isValidWindowsPathFormat(prefix)) {
+        return false;
+      }
+      const resolvedPrefix = path.win32.resolve(prefix);
+      const boundaryPrefix = resolvedPrefix.endsWith('\\')
+        ? resolvedPrefix
+        : `${resolvedPrefix}\\`;
+      return normalizedRealpath.toLowerCase().startsWith(boundaryPrefix.toLowerCase());
+    });
+    if (!inTrustedPrefix) {
+      return null;
+    }
+    return normalizedRealpath;
+  } catch {
+    return null;
+  }
+}
+
 export function verifyTrustedBinaryPath(
   candidate: string,
-  allowedPaths: readonly string[] = TRUSTED_ORCA_PATHS,
-  trustedPrefixes: readonly string[] = TRUSTED_REALPATH_PREFIXES
+  allowedPaths?: readonly string[],
+  trustedPrefixes?: readonly string[],
+  options?: BinaryDiscoveryOptions
 ): string | null {
-  if (!allowedPaths.includes(candidate)) {
+  const platform = options?.platform ?? process.platform;
+  if (platform === 'win32') {
+    return verifyTrustedWindowsBinaryPath(candidate, allowedPaths, trustedPrefixes, options);
+  }
+
+  const effectiveAllowed = allowedPaths ?? TRUSTED_ORCA_PATHS;
+  const effectivePrefixes = trustedPrefixes ?? TRUSTED_REALPATH_PREFIXES;
+  const fsOps = options?.fsOps ?? defaultFsOps;
+
+  if (!effectiveAllowed.includes(candidate)) {
     return null;
   }
   try {
-    const lstat = fs.lstatSync(candidate);
+    const lstat = fsOps.lstatSync(candidate);
     if (isWorldWritable(lstat.mode) || !isTrustedOwnerUid(lstat.uid)) {
       return null;
     }
     const parentDir = path.dirname(candidate);
-    const parentStat = fs.statSync(parentDir);
+    const parentStat = fsOps.statSync(parentDir);
     if (!isTrustedDirectoryMode(parentDir, parentStat)) {
       return null;
     }
@@ -201,12 +475,12 @@ export function verifyTrustedBinaryPath(
       if (isGroupWritable(lstat.mode)) {
         return null;
       }
-      const resolved = fs.realpathSync(candidate);
-      const inTrustedPrefix = trustedPrefixes.some((prefix) => resolved.startsWith(prefix));
+      const resolved = fsOps.realpathSync(candidate);
+      const inTrustedPrefix = effectivePrefixes.some((prefix) => resolved.startsWith(prefix));
       if (!inTrustedPrefix) {
         return null;
       }
-      const targetStat = fs.statSync(resolved);
+      const targetStat = fsOps.statSync(resolved);
       if (
         !targetStat.isFile() ||
         !isExecutable(targetStat.mode) ||
@@ -217,11 +491,11 @@ export function verifyTrustedBinaryPath(
         return null;
       }
       const targetParent = path.dirname(resolved);
-      const targetParentStat = fs.statSync(targetParent);
+      const targetParentStat = fsOps.statSync(targetParent);
       if (!isTrustedDirectoryMode(targetParent, targetParentStat)) {
         return null;
       }
-      if (!hasSafeRealpathAncestors(resolved)) {
+      if (!hasSafeRealpathAncestors(resolved, fsOps)) {
         return null;
       }
       return resolved;
@@ -230,8 +504,8 @@ export function verifyTrustedBinaryPath(
     if (!lstat.isFile() || !isExecutable(lstat.mode) || isGroupWritable(lstat.mode)) {
       return null;
     }
-    const resolved = fs.realpathSync(candidate);
-    if (!hasSafeRealpathAncestors(resolved)) {
+    const resolved = fsOps.realpathSync(candidate);
+    if (!hasSafeRealpathAncestors(resolved, fsOps)) {
       return null;
     }
     return candidate;
@@ -240,9 +514,32 @@ export function verifyTrustedBinaryPath(
   }
 }
 
-export function discoverOrcaBinary(): string | null {
+export function discoverOrcaBinary(options?: BinaryDiscoveryOptions): string | null {
+  const platform = options?.platform ?? process.platform;
+  if (platform === 'win32') {
+    const sourceEnv = options?.env ?? process.env;
+    const allowedPaths = buildTrustedWindowsPaths(sourceEnv);
+    const trustedPrefixes = buildTrustedWindowsPrefixes(allowedPaths);
+    for (const candidate of allowedPaths) {
+      const verified = verifyTrustedBinaryPath(candidate, allowedPaths, trustedPrefixes, {
+        platform: 'win32',
+        env: sourceEnv,
+        fsOps: options?.fsOps,
+      });
+      if (verified) {
+        return verified;
+      }
+    }
+    return null;
+  }
+
   for (const candidate of TRUSTED_ORCA_PATHS) {
-    const verified = verifyTrustedBinaryPath(candidate);
+    const verified = verifyTrustedBinaryPath(
+      candidate,
+      TRUSTED_ORCA_PATHS,
+      TRUSTED_REALPATH_PREFIXES,
+      options
+    );
     if (verified) {
       return verified;
     }
@@ -440,56 +737,60 @@ export function assertAllowedSubcommand(args: readonly string[]): void {
   throw new OrcaCliError('disallowed_command', `Command is not in the read-only allowlist: ${a0}`);
 }
 
-const defaultExecFileRunner: CliRunner = (binaryPath, args, options) => {
-  return new Promise((resolve, reject) => {
-    execFile(
-      binaryPath,
-      [...args],
-      {
-        shell: false,
-        timeout: options.timeoutMs,
-        maxBuffer: options.maxBufferBytes,
-        env: options.env,
-        windowsHide: true,
-        signal: options.signal,
-      },
-      (error, stdout, stderr) => {
-        if (error) {
-          const errObj = error as NodeJS.ErrnoException & {
-            killed?: boolean;
-            signal?: string;
-            code?: string | number;
-          };
-          if (errObj.name === 'AbortError') {
-            reject(new OrcaCliError('stopped', 'CLI command aborted'));
+function createExecFileRunner(execFileFn: ExecFileFn = execFile): CliRunner {
+  return (binaryPath, args, options) => {
+    return new Promise((resolve, reject) => {
+      execFileFn(
+        binaryPath,
+        [...args],
+        {
+          shell: false,
+          timeout: options.timeoutMs,
+          maxBuffer: options.maxBufferBytes,
+          env: options.env,
+          windowsHide: options.windowsHide ?? true,
+          signal: options.signal,
+        },
+        (error, stdout, stderr) => {
+          if (error) {
+            const errObj = error as NodeJS.ErrnoException & {
+              killed?: boolean;
+              signal?: string;
+              code?: string | number;
+            };
+            if (errObj.name === 'AbortError') {
+              reject(new OrcaCliError('stopped', 'CLI command aborted'));
+              return;
+            }
+            if (errObj.killed && errObj.signal === 'SIGTERM') {
+              reject(new OrcaCliError('timeout', `CLI command timed out after ${options.timeoutMs}ms`));
+              return;
+            }
+            if (errObj.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+              reject(new OrcaCliError('output_too_large', 'CLI output exceeded 2 MiB limit'));
+              return;
+            }
+            // Non-zero exit code can still carry JSON stdout envelope
+            const exitCode = typeof errObj.code === 'number' ? errObj.code : null;
+            resolve({
+              stdout: typeof stdout === 'string' ? stdout : '',
+              stderr: typeof stderr === 'string' ? stderr : errObj.message,
+              exitCode,
+            });
             return;
           }
-          if (errObj.killed && errObj.signal === 'SIGTERM') {
-            reject(new OrcaCliError('timeout', `CLI command timed out after ${options.timeoutMs}ms`));
-            return;
-          }
-          if (errObj.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
-            reject(new OrcaCliError('output_too_large', 'CLI output exceeded 2 MiB limit'));
-            return;
-          }
-          // Non-zero exit code can still carry JSON stdout envelope
-          const exitCode = typeof errObj.code === 'number' ? errObj.code : null;
           resolve({
             stdout: typeof stdout === 'string' ? stdout : '',
-            stderr: typeof stderr === 'string' ? stderr : errObj.message,
-            exitCode,
+            stderr: typeof stderr === 'string' ? stderr : '',
+            exitCode: 0,
           });
-          return;
         }
-        resolve({
-          stdout: typeof stdout === 'string' ? stdout : '',
-          stderr: typeof stderr === 'string' ? stderr : '',
-          exitCode: 0,
-        });
-      }
-    );
-  });
-};
+      );
+    });
+  };
+}
+
+const defaultExecFileRunner: CliRunner = createExecFileRunner();
 
 export interface OrcaClient {
   isStopped(): boolean;
@@ -505,9 +806,23 @@ export interface OrcaClient {
   automationsRuns(): Promise<CliEnvelope<unknown>>;
 }
 
+export type OrcaCliOptions = {
+  binaryPath?: string | null;
+  timeoutMs?: number;
+  runner?: CliRunner;
+  env?: Record<string, string>;
+  platform?: string;
+  sourceEnv?: NodeJS.ProcessEnv;
+  delimiter?: string;
+  fsOps?: OrcaFsOps;
+  execFileFn?: ExecFileFn;
+};
+
 export class OrcaCli implements OrcaClient {
   private readonly binaryPath: string | null;
-  private readonly hasCustomRunner: boolean;
+  private readonly useDiscoveredBinary: boolean;
+  private readonly platform: string;
+  private readonly discoveryOptions: BinaryDiscoveryOptions;
   private readonly timeoutMs: number;
   private readonly runner: CliRunner;
   private readonly env: Record<string, string>;
@@ -516,27 +831,40 @@ export class OrcaCli implements OrcaClient {
   private readonly waiters: Array<(granted: boolean) => void> = [];
   private abortController = new AbortController();
 
-  constructor(options?: {
-    binaryPath?: string | null;
-    timeoutMs?: number;
-    runner?: CliRunner;
-    env?: Record<string, string>;
-  }) {
+  constructor(options?: OrcaCliOptions) {
+    this.platform = options?.platform ?? process.platform;
+    this.discoveryOptions = {
+      platform: this.platform,
+      env: options?.sourceEnv,
+      fsOps: options?.fsOps,
+    };
     // Only allow custom binaryPath when explicit runner is injected (tests);
     // otherwise strictly use discoverOrcaBinary() allowlist.
     if (options?.runner) {
-      this.hasCustomRunner = true;
       this.runner = options.runner;
-      this.binaryPath =
-        options.binaryPath === undefined ? '/Applications/Orca.app/Contents/Resources/bin/orca' : options.binaryPath;
+      const shouldDiscoverWithInjectedEnv =
+        options.binaryPath === undefined && options.fsOps !== undefined;
+      this.useDiscoveredBinary = shouldDiscoverWithInjectedEnv;
+      this.binaryPath = shouldDiscoverWithInjectedEnv
+        ? discoverOrcaBinary(this.discoveryOptions)
+        : options.binaryPath === undefined
+          ? TRUSTED_ORCA_PATHS[0]
+          : options.binaryPath;
     } else {
-      this.hasCustomRunner = false;
-      this.runner = defaultExecFileRunner;
-      this.binaryPath = discoverOrcaBinary();
+      this.useDiscoveredBinary = true;
+      this.runner = options?.execFileFn
+        ? createExecFileRunner(options.execFileFn)
+        : defaultExecFileRunner;
+      this.binaryPath = discoverOrcaBinary(this.discoveryOptions);
     }
     const rawTimeout = options?.timeoutMs ?? DEFAULT_CLI_TIMEOUT_MS;
     this.timeoutMs = Math.max(100, Math.min(MAX_CLI_TIMEOUT_MS, Math.trunc(rawTimeout)));
-    this.env = options?.env ?? buildMinimalSafeEnv();
+    this.env =
+      options?.env ??
+      buildMinimalSafeEnv(options?.sourceEnv, {
+        platform: this.platform,
+        delimiter: options?.delimiter,
+      });
   }
 
   isStopped(): boolean {
@@ -588,7 +916,9 @@ export class OrcaCli implements OrcaClient {
     if (this.stopped) {
       throw new OrcaCliError('stopped', 'Orca CLI stopped');
     }
-    const execPath = this.hasCustomRunner ? this.binaryPath : discoverOrcaBinary();
+    const execPath = this.useDiscoveredBinary
+      ? discoverOrcaBinary(this.discoveryOptions)
+      : this.binaryPath;
     if (!execPath) {
       throw new OrcaCliError('binary_not_found', 'Trusted Orca CLI binary not found');
     }
@@ -600,6 +930,8 @@ export class OrcaCli implements OrcaClient {
         maxBufferBytes: MAX_CLI_OUTPUT_BYTES,
         env: this.env,
         signal: this.abortController.signal,
+        shell: false,
+        ...(this.platform === 'win32' ? { windowsHide: true } : {}),
       });
 
       if (Buffer.byteLength(res.stdout, 'utf8') > MAX_CLI_OUTPUT_BYTES) {
@@ -842,6 +1174,11 @@ export type CliWriteOptions = {
   runner?: CliRunner;
   env?: Record<string, string>;
   signal?: AbortSignal;
+  platform?: string;
+  sourceEnv?: NodeJS.ProcessEnv;
+  delimiter?: string;
+  fsOps?: OrcaFsOps;
+  execFileFn?: ExecFileFn;
 };
 
 type WriteCommandContext = 'agent_send' | 'chat_open';
@@ -945,20 +1282,35 @@ async function runWriteEnvelope(
   options?: CliWriteOptions,
   context: WriteCommandContext = 'agent_send'
 ): Promise<CliEnvelope<unknown>> {
+  const platform = options?.platform ?? process.platform;
   const hasCustomRunner = Boolean(options?.runner);
-  const execPath = hasCustomRunner
-    ? options?.binaryPath === undefined
+  const useDiscoveredBinary =
+    !hasCustomRunner ||
+    (options?.binaryPath === undefined && options?.fsOps !== undefined);
+  const execPath = useDiscoveredBinary
+    ? discoverOrcaBinary({
+        platform,
+        env: options?.sourceEnv,
+        fsOps: options?.fsOps,
+      })
+    : options?.binaryPath === undefined
       ? TRUSTED_ORCA_PATHS[0]
-      : options.binaryPath
-    : discoverOrcaBinary();
+      : options.binaryPath;
   if (!execPath) {
     throw new OrcaCliError('binary_not_found', 'cli_unavailable', 'cli_unavailable');
   }
 
-  const runner = options?.runner ?? defaultExecFileRunner;
+  const runner =
+    options?.runner ??
+    (options?.execFileFn ? createExecFileRunner(options.execFileFn) : defaultExecFileRunner);
   const rawTimeout = options?.timeoutMs ?? DEFAULT_CLI_TIMEOUT_MS;
   const timeoutMs = Math.max(100, Math.min(MAX_CLI_TIMEOUT_MS, Math.trunc(rawTimeout)));
-  const env = options?.env ?? buildMinimalSafeEnv();
+  const env =
+    options?.env ??
+    buildMinimalSafeEnv(options?.sourceEnv, {
+      platform,
+      delimiter: options?.delimiter,
+    });
 
   let res: CliRunnerResult;
   try {
@@ -967,6 +1319,8 @@ async function runWriteEnvelope(
       maxBufferBytes: MAX_CLI_OUTPUT_BYTES,
       env,
       signal: options?.signal,
+      shell: false,
+      ...(platform === 'win32' ? { windowsHide: true } : {}),
     });
   } catch (err) {
     const safeCode = normalizeDeliveryFailureCode(err, context);
