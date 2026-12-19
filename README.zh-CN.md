@@ -1,4 +1,4 @@
-**[English](./README.md)** · **[한국어](./README.ko.md)** · **中文** · [完整参考](./docs/REFERENCE.md)
+[English](./README.md) · [한국어](./README.ko.md) · **中文** · [完整参考](./docs/REFERENCE.md)
 
 # Bot World for Orca — 中文版
 
@@ -9,8 +9,6 @@
 ![Bot World live preview](assets/showcase/preview.gif)
 
 *虚拟办公室、Boss Raid 与番茄钟协作 (`X`)、Git 历史剧场 (`Y`)、口袋宠物生态缸 (`G`)、广播色度栏 (`B`)、创作者工作室 (`U`)、Bot RPG (`V`/`H`/`K`)、快速发送与决策回复、卡住看门狗和 24 小时摘要 (`I`) — 全部在 Orca 内部本地运行。*
-
-> 本仓库为 [ddochi-nyang/bot-world-plugin](https://github.com/ddochi-nyang/bot-world-plugin) 的中文本地化分支，由 x7peeps 维护，保留原 MIT 许可证。
 
 ## 快速开始
 
