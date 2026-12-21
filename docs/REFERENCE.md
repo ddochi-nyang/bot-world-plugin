@@ -1,4 +1,4 @@
-[English README](../README.md) · [한국어 README](../README.ko.md) · **Full Reference**
+[English README](../README.md) · [한국어 README](../README.ko.md) · [中文 README](../README.zh-CN.md) · **Full Reference**
 
 # Bot World Technical Reference (`v1.1.1`)
 

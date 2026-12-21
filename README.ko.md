@@ -1,4 +1,4 @@
-[English](./README.md) · **한국어** · [전체 레퍼런스](./docs/REFERENCE.md)
+[English](./README.md) · **한국어** · [中文](./README.zh-CN.md) · [전체 레퍼런스](./docs/REFERENCE.md)
 
 # Bot World for Orca
 
