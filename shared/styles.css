@@ -527,12 +527,49 @@ body {
 .bw-stage-wrap-panel {
   position: relative;
   width: 100%;
-  aspect-ratio: 1376 / 768;
-  min-height: 170px;
-  max-height: 280px;
+  height: clamp(280px, 46vh, 560px);
+  min-height: 180px;
+  max-height: 78vh;
   background: #0d1016;
-  border-bottom: 1px solid var(--bw-border);
+  overflow: hidden;
   flex-shrink: 0;
+}
+
+.bw-stage-resizer {
+  position: relative;
+  height: 7px;
+  min-height: 7px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bw-surface);
+  border-top: 1px solid var(--bw-border);
+  border-bottom: 1px solid var(--bw-border);
+  cursor: ns-resize;
+  user-select: none;
+  touch-action: none;
+  flex-shrink: 0;
+  transition: background-color 120ms ease;
+}
+
+.bw-stage-resizer:hover,
+.bw-stage-resizer-active {
+  background: var(--bw-hover-fill);
+}
+
+.bw-stage-resizer-grip {
+  width: 34px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--bw-border-strong);
+  transition: background-color 120ms ease, width 120ms ease;
+}
+
+.bw-stage-resizer:hover .bw-stage-resizer-grip,
+.bw-stage-resizer-active .bw-stage-resizer-grip {
+  width: 48px;
+  background: var(--bw-accent);
 }
 
 .bw-stage-canvas {
@@ -2136,6 +2173,7 @@ html.light .bw-rpg-level-pill {
 /* Broadcast Chroma-Key Pet Bar Mode */
 .bw-shell.bw-broadcast-active .bw-toolbar,
 .bw-shell.bw-broadcast-active .bw-filter-bar,
+.bw-shell.bw-broadcast-active .bw-stage-resizer,
 .bw-shell.bw-broadcast-active .bw-hint-banner,
 .bw-shell.bw-broadcast-active .bw-quicksend-bar,
 .bw-shell.bw-broadcast-active .bw-bot-strip,
