@@ -494,14 +494,16 @@ export function formatReportMarkdown(
   }
   lines.push(`- ${s.reportSubtitle(report.windowHours, generatedHms)}`);
   lines.push('');
-  lines.push(`| Metric | Value |`);
+  lines.push(
+    opts.locale === 'zh' ? `| 指标 | 数值 |` : `| Metric | Value |`
+  );
   lines.push(`| --- | --- |`);
   lines.push(`| ${s.reportKpiTotalEvents} | ${report.totalEvents} |`);
   lines.push(`| ${s.reportKpiWorkerRuns} | ${report.workerRuns} |`);
   lines.push(`| ${s.reportKpiCollaborations} | ${report.collaborations} |`);
   lines.push(`| ${s.reportKpiAutoSuccess} | ${autoText} |`);
   lines.push(
-    `| ${opts.locale === 'ko' ? '활성 봇 / 결정 요청' : 'Active Bots / Needs You'} | ${report.activeBotsCount}/${report.totalBotsCount} · ${report.needsOwnerCount} |`
+    `| ${opts.locale === 'zh' ? '活跃机器人 / 待你处理' : opts.locale === 'ko' ? '활성 봇 / 결정 요청' : 'Active Bots / Needs You'} | ${report.activeBotsCount}/${report.totalBotsCount} · ${report.needsOwnerCount} |`
   );
   lines.push('');
   const needsFallbackMask = opts.redactMode && report.redacted !== true;
@@ -576,10 +578,14 @@ export function formatReportMarkdown(
 function formatWorkDuration(minutes: number, locale: UiLocale): string {
   const m = Math.max(0, Math.round(minutes));
   if (m < 60) {
+    if (locale === 'zh') return `${m}分钟`;
     return locale === 'ko' ? `${m}분` : `${m}m`;
   }
   const h = Math.floor(m / 60);
   const rem = m % 60;
+  if (locale === 'zh') {
+    return rem > 0 ? `${h}小时 ${rem}分` : `${h}小时`;
+  }
   if (locale === 'ko') {
     return rem > 0 ? `${h}시간 ${rem}분` : `${h}시간`;
   }
@@ -607,9 +613,11 @@ export function formatStandupMarkdown(
   }
   lines.push(`- ${s.reportSubtitle(report.windowHours, generatedHms)}`);
   lines.push(
-    opts.locale === 'ko'
-      ? `- 요약: 활성 봇 ${report.activeBotsCount}/${report.totalBotsCount} · 완료 ${totalCompleted}건 · 결정 대기 ${totalNeedsYou}건 · 정체 ${totalStuck}건`
-      : `- Summary: Active ${report.activeBotsCount}/${report.totalBotsCount} · Completed ${totalCompleted} · Needs You ${totalNeedsYou} · Stuck ${totalStuck}`
+    opts.locale === 'zh'
+      ? `- 摘要：活跃机器人 ${report.activeBotsCount}/${report.totalBotsCount} · 已完成 ${totalCompleted} 项 · 待你处理 ${totalNeedsYou} 项 · 卡顿 ${totalStuck} 项`
+      : opts.locale === 'ko'
+        ? `- 요약: 활성 봇 ${report.activeBotsCount}/${report.totalBotsCount} · 완료 ${totalCompleted}건 · 결정 대기 ${totalNeedsYou}건 · 정체 ${totalStuck}건`
+        : `- Summary: Active ${report.activeBotsCount}/${report.totalBotsCount} · Completed ${totalCompleted} · Needs You ${totalNeedsYou} · Stuck ${totalStuck}`
   );
   lines.push('');
 

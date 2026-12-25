@@ -101,6 +101,7 @@ const CHARACTER_SPECS_BY_LOCALE: Readonly<
 > = Object.freeze({
   en: buildCharacterSpecs('en'),
   ko: buildCharacterSpecs('ko'),
+  zh: buildCharacterSpecs('zh'),
 });
 
 export const CHARACTER_SPECS: Readonly<Record<CharacterId, CharacterSpec>> =
@@ -303,6 +304,12 @@ const THEME_CONFIGS_BY_LOCALE: Readonly<Record<UiLocale, Readonly<Record<ThemeId
       corporate_office: buildThemeConfig('corporate_office', 'ko'),
       cozy_cafe: buildThemeConfig('cozy_cafe', 'ko'),
       cyber_ops: buildThemeConfig('cyber_ops', 'ko'),
+    }),
+    zh: Object.freeze({
+      startup_office: buildThemeConfig('startup_office', 'zh'),
+      corporate_office: buildThemeConfig('corporate_office', 'zh'),
+      cozy_cafe: buildThemeConfig('cozy_cafe', 'zh'),
+      cyber_ops: buildThemeConfig('cyber_ops', 'zh'),
     }),
   });
 

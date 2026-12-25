@@ -28,6 +28,7 @@ import {
   eventTitle,
   extractWorkerSeq,
   formatEventSummaries,
+  localizeWorkerLabel,
   redactWorldEvent,
   resolveHandle,
   summarizeEvent,
@@ -35,7 +36,7 @@ import {
 import type { OrcaClient } from './orca-cli.ts';
 import { TimelineBuffer } from './timeline.ts';
 import { type UiLocale, type WorldEventRecord, botStatusLabel, createEmptySnapshot } from './types.ts';
-import { BotWorldWorkerController, buildStatusBarText, prepareSnapshotForUi } from './worker.ts';
+import { BotWorldWorkerController, buildStatusBarText, formatStatusBarParams, prepareSnapshotForUi } from './worker.ts';
 
 function createMinimalClient(): OrcaClient {
   return {
@@ -617,6 +618,19 @@ describe('i18n localization across English and Korean', () => {
     const redactedInEn = redactWorldEvent(rawHandoff, () => 'Worker #2', 'en');
     assert.equal(summarizeEvent(redactedInEn, true, 'ko'), '도우미 #2 → 비공개: 업무 인계');
 
+    const redactedInZh = redactWorldEvent(rawHandoff, () => '子助手 #2', 'zh');
+    assert.equal(summarizeEvent(redactedInZh, true, 'en'), 'Worker #2 → Private: Task handoff');
+    assert.equal(summarizeEvent(redactedInZh, true, 'ko'), '도우미 #2 → 비공개: 업무 인계');
+    assert.equal(localizeBotErrorMessage('Interrupted', 'zh'), '已中断');
+    assert.equal(localizeBotErrorMessage('已中断', 'en'), 'Interrupted');
+    assert.equal(localizeBotErrorMessage('已中断', 'ko'), '중단됨');
+    assert.equal(localizeWorkerLabel('子助手', 'en'), 'Worker');
+    assert.equal(localizeWorkerLabel('子助手(claude)', 'ko'), '도우미(claude)');
+    assert.equal(localizeWorkerLabel('子助手 #2 (claude)', 'en'), 'Worker #2 (claude)');
+    for (const provider of ['子助手 #2', '子助手 #2 (claude)']) {
+      assert.equal(extractWorkerSeq({ event: { ...start2, provider }, redactedSummary: '' }), 2);
+    }
+
     const redactedStartKo = redactWorldEvent(
       start2,
       () => '도우미 #2',
@@ -710,7 +724,7 @@ describe('i18n localization across English and Korean', () => {
     assert.equal(enDict.workerStateLabels.released, 'Released');
     assert.equal(koDict.workerStateLabels.idle, '대기');
     assert.equal(koDict.workerStateLabels.released, '해제');
-    assert.equal(pickLocale({ en: 'EN', ko: 'KO' }, '__proto__' as unknown as UiLocale), 'EN');
+    assert.equal(pickLocale({ en: 'EN', ko: 'KO', zh: 'ZH' }, '__proto__' as unknown as UiLocale), 'EN');
     assert.equal(tStrings('__proto__' as unknown as UiLocale).appTitlePanel, 'Bot World');
     assert.equal(getCharacterSpecs('constructor' as unknown as UiLocale).ddochi.displayName, 'Owl');
     assert.equal(getThemeConfig('startup_office', 'toString' as unknown as UiLocale).name, 'Startup Office');
@@ -1045,5 +1059,68 @@ describe('i18n localization across English and Korean', () => {
         `Forbidden literal-translation pattern found in Korean string: ${sample}`
       );
     }
+  });
+
+  test('Simplified Chinese (zh) localization: locale resolution, dictionary parity, characters, themes, status bar, and events', () => {
+    assert.equal(resolveUiLocale('zh'), 'zh');
+    assert.equal(resolveUiLocale('zh-CN'), 'zh');
+    assert.equal(resolveUiLocale('zh_Hans_CN'), 'zh');
+    assert.equal(effectiveLocale('auto', 'zh-CN'), 'zh');
+    assert.equal(effectiveLocale('zh', 'en-US'), 'zh');
+
+    const enKeys = Object.keys(UI_STRINGS.en).sort();
+    const zhKeys = Object.keys(UI_STRINGS.zh).sort();
+    assert.deepEqual(zhKeys, enKeys);
+
+    const zhStrings = tStrings('zh');
+    assert.equal(zhStrings.appTitlePanel, 'Bot 世界');
+    assert.equal(zhStrings.langToggleText, '中');
+    assert.equal(zhStrings.landmarks.bossDesk, '老板工位');
+    assert.equal(zhStrings.landmarks.officeDoor, '入口');
+    assert.equal(zhStrings.landmarks.automationBoard, '自动化看板');
+
+    const zhTheme = getThemeConfig('startup_office', 'zh');
+    assert.equal(zhTheme.name, '创业办公室');
+    assert.equal(zhTheme.bossDesk.label, '老板工位');
+
+    const zhChars = getCharacterSpecs('zh');
+    assert.equal(Object.keys(zhChars).length, Object.keys(getCharacterSpecs('en')).length);
+    assert.equal(zhChars.ddochi.displayName, '猫头鹰');
+    assert.equal(zhChars.bot_world.displayName, '猫咪机器人');
+
+    assert.equal(botStatusLabel({ kind: 'Working', tool: null }, 'zh'), '工作中');
+    assert.equal(botStatusLabel({ kind: 'Idle' }, 'zh'), '空闲');
+    assert.equal(botStatusLabel({ kind: 'NeedsOwner', count: 1, prompt: null, optionsCount: 2 }, 'zh'), '待你处理');
+
+    const [normalEvt, redactedEvt] = formatEventSummaries(
+      { kind: 'BotWorking', botId: 'b1', tool: 'git' },
+      1,
+      'zh'
+    );
+    assert.equal(normalEvt, '工作中 (git)');
+    assert.equal(redactedEvt, '工作中');
+
+    const snap = createEmptySnapshot();
+    snap.runtime.connected = true;
+    snap.bots['b1'] = {
+      id: 'b1',
+      name: '助手',
+      agent: 'antigravity',
+      paused: false,
+      specialty: '',
+      status: { kind: 'Idle' },
+      currentTaskTitle: null,
+      currentTool: null,
+      lastActivityAt: Date.now(),
+      homeChatId: null,
+      needsYouCount: 0,
+      activeWorkerCount: 0,
+      terminalHandle: null,
+    };
+    snap.botOrder = ['b1'];
+    const sb = formatStatusBarParams(snap, false, 'zh');
+    assert.equal(sb.id, 'bot-world-status');
+    assert.equal(sb.text, 'Bot 世界 · 空闲 1');
+    assert.ok(sb.tooltip.includes('全部空闲'));
   });
 });
