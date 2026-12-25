@@ -51,7 +51,7 @@ export function extractWorkerSeq(
       const parsed = Number(summaryMatch[1]);
       if (isValidWorkerSeq(parsed)) return parsed;
     }
-    const providerMatch = /^(?:Worker|도우미)\s*#(\d+)(?:\s*\(.*\))?$/.exec(
+    const providerMatch = /^(?:Worker|도우미|子助手)\s*#(\d+)(?:\s*\(.*\))?$/.exec(
       safeStr(record.event.provider).trim()
     );
     if (providerMatch && providerMatch[1]) {
@@ -65,10 +65,10 @@ export function extractWorkerSeq(
 export function localizeWorkerLabel(rawLabel: string, locale: UiLocale): string {
   const s = tStrings(locale);
   const trimmed = rawLabel.trim();
-  if (trimmed.length === 0 || trimmed === '도우미' || trimmed === 'Worker') {
+  if (trimmed.length === 0 || trimmed === '도우미' || trimmed === 'Worker' || trimmed === '子助手') {
     return s.workerGeneric;
   }
-  const numberedWithProv = /^(?:도우미|Worker)\s*#(\d+)\s*\((.+)\)$/.exec(trimmed);
+  const numberedWithProv = /^(?:도우미|Worker|子助手)\s*#(\d+)\s*\((.+)\)$/.exec(trimmed);
   if (numberedWithProv && numberedWithProv[1] && numberedWithProv[2]) {
     const seq = Number(numberedWithProv[1]);
     const numbered =
@@ -77,14 +77,14 @@ export function localizeWorkerLabel(rawLabel: string, locale: UiLocale): string 
         : `${s.workerGeneric} #${numberedWithProv[1]}`;
     return `${numbered} (${numberedWithProv[2].trim()})`;
   }
-  const numberedMatch = /^(?:도우미|Worker)\s*#(\d+)$/.exec(trimmed);
+  const numberedMatch = /^(?:도우미|Worker|子助手)\s*#(\d+)$/.exec(trimmed);
   if (numberedMatch && numberedMatch[1]) {
     const seq = Number(numberedMatch[1]);
     return Number.isSafeInteger(seq) && seq >= 1
       ? s.workerNumbered(seq)
       : `${s.workerGeneric} #${numberedMatch[1]}`;
   }
-  const match = /^(?:도우미|Worker)\s*\((.+)\)$/.exec(trimmed);
+  const match = /^(?:도우미|Worker|子助手)\s*\((.+)\)$/.exec(trimmed);
   if (match && match[1]) {
     return s.workerWithProvider(match[1].trim());
   }
@@ -109,7 +109,7 @@ export function actorDisplayName(actor: ActorRef, locale: UiLocale = 'en'): stri
       const raw = safeStr(actor.raw);
       const trimmed = raw.trim();
       if (trimmed.length === 0) return s.unknownActor;
-      if (trimmed === '비공개' || trimmed === 'Private') {
+      if (trimmed === '비공개' || trimmed === 'Private' || trimmed === '隐私') {
         return s.privateLabel;
       }
       return raw;

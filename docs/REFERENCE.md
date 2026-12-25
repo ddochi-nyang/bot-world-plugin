@@ -15,7 +15,7 @@ Complete reference for plugin settings, keyboard shortcuts, Bot RPG mechanics, s
 | `defaultTheme` | `string` | `startup_office`, `corporate_office`, `cozy_cafe`, `cyber_ops` | `startup_office` | Default office canvas theme (`Startup Office`, `Corporate Office`, `Cozy Cafe`, or `Cyber Ops`). |
 | `redactMode` | `boolean` | `true` / `false` | `false` | Hide sensitive task titles, tool names, message bodies, and event summaries. |
 | `pollIntervalSec` | `integer` | `2` – `60` | `5` | Default status polling interval in seconds. |
-| `language` | `string` | `auto`, `en`, `ko` | `auto` | Display language (`auto` follows Orca UI locale). |
+| `language` | `string` | `auto`, `en`, `ko`, `zh` | `auto` | Display language (`auto` follows Orca UI locale). |
 | `atmosphereMode` | `string` | `auto`, `day`, `sunset`, `night` | `auto` | Time-of-day lighting (`auto` follows live or replay timestamp; `day` 07:00–16:59, `sunset` 17:00–19:59, `night` 20:00–06:59). |
 | `weatherMode` | `string` | `auto`, `clear`, `rain`, `snow`, `starlight` | `auto` | Ambient weather effect (`auto` matches active theme and time of day). |
 | `viewMode` | `string` | `office`, `pet`, `broadcast` | `office` | Default visualization mode (`Isometric Office`, `Pocket Pet Terrarium`, or `Broadcast Chroma Bar`). |
@@ -61,7 +61,7 @@ All shortcuts work outside text inputs in both the Sidebar Panel and `.botworld`
 | `P` | Save 1-click PNG Photo Card snapshot | Panel & `.botworld` |
 | `I` | Open / close 24h Office Digest Report | Panel & `.botworld` |
 | `R` | Toggle Redact Mode (`ON` / `OFF`) | Panel & `.botworld` |
-| `L` | Switch display language (`EN` / `한국어`) | Panel & `.botworld` |
+| `L` | Switch display language (`EN` / `한국어` / `中文`) | Panel & `.botworld` |
 | `D` | Toggle Demo Office (`ON` / `OFF`) | Panel & `.botworld` |
 | `Space` | Play / pause 24h timeline replay | `.botworld` Editor |
 | `Esc` | Close modal, release Follow Cam, clear search/filter, or clear selection | Panel & `.botworld` |
@@ -73,14 +73,14 @@ All shortcuts work outside text inputs in both the Sidebar Panel and `.botworld`
 
 ### Level Progression & Titles
 
-| Level | XP Floor | English Title | 한국어 칭호 |
-| :---: | :---: | :--- | :--- |
-| `Lv.1` | `0` | Intern | 인턴 |
-| `Lv.2` | `40` | Junior | 주니어 |
-| `Lv.3` | `100` | Engineer | 엔지니어 |
-| `Lv.4` | `190` | Senior | 시니어 |
-| `Lv.5` | `320` | Staff | 스태프 |
-| `Lv.6+` | `500` (`+250` per level above Lv.6) | Archmage | 아크메이지 |
+| Level | XP Floor | English Title | 한국어 칭호 | 简体中文称号 |
+| :---: | :---: | :--- | :--- | :--- |
+| `Lv.1` | `0` | Intern | 인턴 | 实习生 |
+| `Lv.2` | `40` | Junior | 주니어 | 初级 |
+| `Lv.3` | `100` | Engineer | 엔지니어 | 工程师 |
+| `Lv.4` | `190` | Senior | 시니어 | 高级 |
+| `Lv.5` | `320` | Staff | 스태프 | 专家 |
+| `Lv.6+` | `500` (`+250` per level above Lv.6) | Archmage | 아크메이지 | 大法师 |
 
 ### XP Sources & Desk Props
 

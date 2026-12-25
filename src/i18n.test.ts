@@ -28,6 +28,7 @@ import {
   eventTitle,
   extractWorkerSeq,
   formatEventSummaries,
+  localizeWorkerLabel,
   redactWorldEvent,
   resolveHandle,
   summarizeEvent,
@@ -617,6 +618,19 @@ describe('i18n localization across English and Korean', () => {
     const redactedInEn = redactWorldEvent(rawHandoff, () => 'Worker #2', 'en');
     assert.equal(summarizeEvent(redactedInEn, true, 'ko'), '도우미 #2 → 비공개: 업무 인계');
 
+    const redactedInZh = redactWorldEvent(rawHandoff, () => '子助手 #2', 'zh');
+    assert.equal(summarizeEvent(redactedInZh, true, 'en'), 'Worker #2 → Private: Task handoff');
+    assert.equal(summarizeEvent(redactedInZh, true, 'ko'), '도우미 #2 → 비공개: 업무 인계');
+    assert.equal(localizeBotErrorMessage('Interrupted', 'zh'), '已中断');
+    assert.equal(localizeBotErrorMessage('已中断', 'en'), 'Interrupted');
+    assert.equal(localizeBotErrorMessage('已中断', 'ko'), '중단됨');
+    assert.equal(localizeWorkerLabel('子助手', 'en'), 'Worker');
+    assert.equal(localizeWorkerLabel('子助手(claude)', 'ko'), '도우미(claude)');
+    assert.equal(localizeWorkerLabel('子助手 #2 (claude)', 'en'), 'Worker #2 (claude)');
+    for (const provider of ['子助手 #2', '子助手 #2 (claude)']) {
+      assert.equal(extractWorkerSeq({ event: { ...start2, provider }, redactedSummary: '' }), 2);
+    }
+
     const redactedStartKo = redactWorldEvent(
       start2,
       () => '도우미 #2',
@@ -710,7 +724,7 @@ describe('i18n localization across English and Korean', () => {
     assert.equal(enDict.workerStateLabels.released, 'Released');
     assert.equal(koDict.workerStateLabels.idle, '대기');
     assert.equal(koDict.workerStateLabels.released, '해제');
-    assert.equal(pickLocale({ en: 'EN', ko: 'KO' }, '__proto__' as unknown as UiLocale), 'EN');
+    assert.equal(pickLocale({ en: 'EN', ko: 'KO', zh: 'ZH' }, '__proto__' as unknown as UiLocale), 'EN');
     assert.equal(tStrings('__proto__' as unknown as UiLocale).appTitlePanel, 'Bot World');
     assert.equal(getCharacterSpecs('constructor' as unknown as UiLocale).ddochi.displayName, 'Owl');
     assert.equal(getThemeConfig('startup_office', 'toString' as unknown as UiLocale).name, 'Startup Office');
