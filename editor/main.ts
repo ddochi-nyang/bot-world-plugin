@@ -77,6 +77,7 @@ import {
   filterBotIds,
   getBotRedactedAlias,
   isFilterActive,
+  localSnapshot,
   orderedSnapshotBotIds,
 } from '../shared/filter.ts';
 import {
@@ -87,6 +88,7 @@ import {
 } from '../shared/git-theater.ts';
 import { effectiveLocale, getHostLocale, resolveUiLocale, tStrings } from '../shared/i18n.ts';
 import { setButtonContent, svgIcon } from '../shared/icons.ts';
+import { labelWithMachine } from '../shared/machine-badge.ts';
 import {
   MilestoneTracker,
   MotionDirector,
@@ -1846,7 +1848,9 @@ function updateStageOverlayLabel(): void {
     const hoverName = redactMode
       ? getBotRedactedAlias(hid, snap, locale)
       : scrubAll(snap.bots[hid].name);
-    stageOverlayNote.textContent = s.stageOverlayHover(hoverName);
+    stageOverlayNote.textContent = s.stageOverlayHover(
+      labelWithMachine(hoverName, snap.bots[hid], redactMode, locale)
+    );
     return;
   }
   if (isPetMode()) {
@@ -1954,7 +1958,7 @@ function renderReportModal(): void {
         locale,
       })
     : (state.payload.stuckAlerts ?? []);
-  const report = buildOfficeReport(state.payload.events, snap, {
+  const report = buildOfficeReport(state.payload.events, localSnapshot(snap), {
     redactMode,
     locale,
     weeklyTrend: state.payload.weeklyTrend,
@@ -2736,8 +2740,14 @@ function renderStageFrame(
   }
 
   const liveActiveSnap = state.payload.snapshot;
+  // Messages only go to this machine's bots. Without this the bar would keep its last target while
+  // a bot on a paired machine is selected.
+  quickSendBar.root.classList.toggle(
+    'bw-bar-empty',
+    Boolean(selectedId && liveActiveSnap.bots[selectedId]?.machine)
+  );
   quickSendBar.update({
-    snapshot: liveActiveSnap,
+    snapshot: localSnapshot(liveActiveSnap),
     selectedBotId: selectedId,
     redactMode,
     allowQuickSend: Boolean(state.payload.allowQuickSend),
@@ -3285,7 +3295,12 @@ function applyIncomingPayload(nextPayload: BotWorldStatePayload): void {
   if (!liveMilestones.isSeeded() || !hadPrev || !nextPayload.snapshot.initialSyncComplete) {
     liveMilestones.seedBaseline(nextPayload.events, nowMs);
   } else {
-    const newEvents = diffSnapshots(prevLiveSnapshot, nextPayload.snapshot, false, locale);
+    const newEvents = diffSnapshots(
+      localSnapshot(prevLiveSnapshot),
+      localSnapshot(nextPayload.snapshot),
+      false,
+      locale
+    );
     if (newEvents.length > 0) {
       liveMotion.enqueueEvents(newEvents, nextPayload.snapshot, theme, locale, activeCustomPositions());
       petRenderer.engine.onEvents(newEvents, locale);

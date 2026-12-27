@@ -12,6 +12,7 @@ import {
 import { clearChildren, el } from './dom.ts';
 import { getBotRedactedAlias, orderedSnapshotBotIds } from './filter.ts';
 import { tStrings } from './i18n.ts';
+import { labelWithMachine } from './machine-badge.ts';
 
 export const ALLOWED_UPLOAD_MIME_TYPES: ReadonlySet<string> = new Set([
   'image/png',
@@ -537,7 +538,11 @@ export function renderCreatorStudioModal(
         ? getBotRedactedAlias(id, options.snapshot, options.locale)
         : scrubAll(bot.name);
       botSelect.appendChild(
-        el('option', { value: id, selected: id === targetBotId }, label) as HTMLOptionElement
+        el(
+          'option',
+          { value: id, selected: id === targetBotId },
+          labelWithMachine(label, bot, options.redactMode, options.locale)
+        ) as HTMLOptionElement
       );
     }
 

@@ -9,6 +9,7 @@ import { scrubAll } from '../src/redact.ts';
 import { formatTimeHms } from '../src/timeline.ts';
 import {
   type ActorRef,
+  type BotMachine,
   type BotRpgProfile,
   type BotState,
   type CharacterId,
@@ -40,6 +41,12 @@ import { type DomChild, clearChildren, copyTextToClipboard, el } from './dom.ts'
 export { copyTextToClipboard };
 import { getBotRedactedAlias, orderedSnapshotBotIds } from './filter.ts';
 import { localizeBotErrorMessage, tStrings } from './i18n.ts';
+import {
+  labelWithMachine,
+  machineBadgeColor,
+  machineTitle,
+  visibleMachine,
+} from './machine-badge.ts';
 import { type OfficeBadgeId, badgeDisplayMeta } from './office-badges.ts';
 
 function truncateChars(text: string, maxChars: number): string {
@@ -100,7 +107,15 @@ export function statusToneClass(bot: BotState): string {
       return 'bw-badge-paused';
     case 'Idle':
       return 'bw-badge-idle';
+    case 'Unknown':
+      return 'bw-badge-remote';
   }
+}
+
+function machineBadge(machine: BotMachine, text: string): HTMLElement {
+  const badge = el('span', { className: 'bw-machine-badge' }, text);
+  badge.style.backgroundColor = machineBadgeColor(machine);
+  return badge;
 }
 
 export function renderBotDetail(
@@ -202,9 +217,11 @@ export function renderBotDetail(
   const cleanSpecialty = scrubAll(bot.specialty);
   const statusLabel = botStatusLabel(bot.status, locale);
   const activeCharId = resolveCharacterIdWithPrefs(botAppearances, bot.id, bot.name);
+  const { machine } = bot;
 
+  // Workers are this machine's. A bot on a paired one can share a name with the bot that runs them.
   const workers = Object.values(snapshot.workers)
-    .filter((w) => w.parentBotId === bot.id || w.parentBotName === bot.name)
+    .filter((w) => !machine && (w.parentBotId === bot.id || w.parentBotName === bot.name))
     .sort((a, b) => {
       const aAct = Number(isWorkerActive(a));
       const bAct = Number(isWorkerActive(b));
@@ -270,6 +287,7 @@ export function renderBotDetail(
         'div',
         { className: 'bw-detail-title-row' },
         el('span', { className: 'bw-detail-name' }, cleanName),
+        machine ? machineBadge(machine, machineTitle(machine, redactMode, locale)) : null,
         el('span', { className: `bw-badge ${statusToneClass(bot)}` }, statusLabel),
         displayAgent ? el('span', { className: 'bw-chip' }, displayAgent) : null
       ),
@@ -742,14 +760,32 @@ export function renderBotDetail(
           )
         : null
   );
-  body.appendChild(
-    el(
-      'section',
-      { className: 'bw-section' },
-      charHeaderRow,
-      charGrid
-    )
-  );
+  const characterSection = el('section', { className: 'bw-section' }, charHeaderRow, charGrid);
+  if (machine) {
+    // Every other section is about tasks, levels and messages, which only this machine's bots have.
+    container.appendChild(
+      el(
+        'div',
+        { className: 'bw-detail-body' },
+        el(
+          'section',
+          { className: 'bw-section' },
+          el('div', { className: 'bw-section-title' }, s.sectionPairedMachine),
+          el(
+            'div',
+            { className: 'bw-card' },
+            el('div', { className: 'bw-card-text' }, s.pairedMachineNote),
+            machine.reachable
+              ? null
+              : el('div', { className: 'bw-card-sub' }, s.pairedMachineOfflineNote)
+          )
+        ),
+        characterSection
+      )
+    );
+    return;
+  }
+  body.appendChild(characterSection);
 
   // Section 3: Recent Requests / Replies
   const msgContainer = el('div', { className: 'bw-list' });
@@ -1045,16 +1081,19 @@ export function renderBotQuickPills(
         : getBotRedactedAlias(id, snapshot, locale) || s.botNumbered(idx + 1)
       : scrubAll(bot.name);
     const label = bot.status.kind === 'NeedsOwner' ? `★ ${displayName}` : displayName;
+    const pillName = labelWithMachine(displayName, bot, redactMode, locale);
+    const machine = bot.machine && visibleMachine(bot.machine, redactMode, locale);
     container.appendChild(
       el(
         'button',
         {
           type: 'button',
           className: isSel ? 'bw-bot-pill bw-bot-pill-active' : 'bw-bot-pill',
-          tooltip: `${displayName} · ${botStatusLabel(bot.status, locale)}`,
+          tooltip: `${pillName} · ${botStatusLabel(bot.status, locale)}`,
           onClick: () => onSelectBot(id),
         },
-        label
+        label,
+        machine ? machineBadge(machine, machine.tag) : null
       )
     );
   });

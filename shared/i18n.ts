@@ -207,6 +207,7 @@ export type UiDictionary = {
   badgeNeedsYou: (optionsCount: number) => string;
   badgeError: string;
   badgePaused: string;
+  badgeRemote: string;
   calloutNeedsOwner: (count: number) => string;
   privateLabel: string;
   errorHiddenLabel: string;
@@ -217,6 +218,8 @@ export type UiDictionary = {
   workerWithProvider: (provider: string) => string;
   botGeneric: string;
   botNumbered: (seq: number) => string;
+  machineNumbered: (seq: number) => string;
+  machineOffline: (name: string) => string;
   ownerActor: string;
   unknownActor: string;
   automationGeneric: string;
@@ -237,6 +240,9 @@ export type UiDictionary = {
   needsDecisionPrefix: (prompt: string) => string;
   noActiveTask: string;
   usingToolPrefix: (tool: string) => string;
+  sectionPairedMachine: string;
+  pairedMachineNote: string;
+  pairedMachineOfflineNote: string;
   sectionSwitchCharacter: string;
   sectionRecentMessages: string;
   noRecentMessages: string;
@@ -739,6 +745,7 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
     badgeNeedsYou: (optionsCount) => (optionsCount > 0 ? `★ Needs You (${optionsCount})` : '★ Needs You'),
     badgeError: '! Error',
     badgePaused: 'Zzz Paused',
+    badgeRemote: '? Remote',
     calloutNeedsOwner: (count) =>
       count > 1 ? `▲ Needs You (${count}) · Owner` : '▲ Needs You · Owner',
     privateLabel: 'Private',
@@ -750,6 +757,8 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
     workerWithProvider: (provider) => `Worker(${provider})`,
     botGeneric: 'Bot',
     botNumbered: (seq) => `Bot #${seq}`,
+    machineNumbered: (seq) => `Machine #${seq}`,
+    machineOffline: (name) => `${name} (offline)`,
     ownerActor: 'Owner',
     unknownActor: 'Unknown',
     automationGeneric: 'Automation',
@@ -773,6 +782,11 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
     needsDecisionPrefix: (prompt) => `Needs decision: ${prompt}`,
     noActiveTask: 'No active task',
     usingToolPrefix: (tool) => `Tool: ${tool}`,
+    sectionPairedMachine: 'Paired Machine',
+    pairedMachineNote:
+      'This bot runs on a paired machine. You cannot see what it is doing or message it from here.',
+    pairedMachineOfflineNote:
+      'This machine did not answer the last check, so this may be out of date.',
     sectionSwitchCharacter: 'Switch Character (10)',
     sectionRecentMessages: 'Recent Requests / Replies',
     noRecentMessages: 'No recent requests or replies',
@@ -1419,6 +1433,7 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
     badgeNeedsYou: (optionsCount) => (optionsCount > 0 ? `★ 결정 (${optionsCount})` : '★ 결정'),
     badgeError: '! 오류',
     badgePaused: 'Zzz 정지',
+    badgeRemote: '? 원격',
     calloutNeedsOwner: (count) =>
       count > 1 ? `▲ 결정 대기 (${count}) · 사장님` : '▲ 결정 대기 · 사장님',
     privateLabel: '비공개',
@@ -1430,6 +1445,8 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
     workerWithProvider: (provider) => `도우미(${provider})`,
     botGeneric: '봇',
     botNumbered: (seq) => `봇 #${seq}`,
+    machineNumbered: (seq) => `기기 #${seq}`,
+    machineOffline: (name) => `${name} (오프라인)`,
     ownerActor: '사장님',
     unknownActor: '알 수 없음',
     automationGeneric: '정기 자동화',
@@ -1452,6 +1469,11 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
     needsDecisionPrefix: (prompt) => `결정 필요: ${prompt}`,
     noActiveTask: '진행 중인 작업 없음',
     usingToolPrefix: (tool) => `사용 도구: ${tool}`,
+    sectionPairedMachine: '페어링된 기기',
+    pairedMachineNote:
+      '이 봇은 페어링된 다른 기기에서 실행됩니다. 여기서는 작업 내용을 보거나 메시지를 보낼 수 없습니다.',
+    pairedMachineOfflineNote:
+      '이 기기가 마지막 확인에 응답하지 않아 정보가 최신이 아닐 수 있습니다.',
     sectionSwitchCharacter: '캐릭터 교체 (10종)',
     sectionRecentMessages: '최근 요청 / 답변',
     noRecentMessages: '최근 요청/답변 없음',

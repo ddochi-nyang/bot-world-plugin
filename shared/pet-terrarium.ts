@@ -3,6 +3,7 @@ import {
   type AtmosphereMode,
   type AtmospherePhase,
   type BotActivityStatus,
+  type BotMachine,
   type BotRpgProfile,
   type BotState,
   type BroadcastChromaKey,
@@ -25,6 +26,7 @@ import { getBroadcastChromaColor } from './broadcast-bar.ts';
 import { validateCustomAssetDataUrl } from './creator-studio.ts';
 import { getBotRedactedAlias, orderedSnapshotBotIds } from './filter.ts';
 import { tStrings } from './i18n.ts';
+import { visibleMachine } from './machine-badge.ts';
 import { resolveAtmospherePhase } from './stage-renderer.ts';
 import { WeatherSystem, resolveWeatherKind } from './weather.ts';
 
@@ -272,6 +274,8 @@ export type PetEntity = {
   redactedAlias: string;
   characterId: CharacterId;
   status: BotActivityStatus;
+  /** Set for a bot on a paired machine, already masked in Redact Mode. */
+  machine?: BotMachine;
   x: number;
   yOffset: number;
   vy: number;
@@ -409,6 +413,7 @@ export class PocketPetEngine {
       const charId = resolveCharacterIdWithPrefs(options.botAppearances, bot.id, bot.name);
       const alias = getBotRedactedAlias(bot.id, snapshot, options.locale);
       const cleanName = scrubAll(bot.name);
+      const machine = bot.machine && visibleMachine(bot.machine, options.redactMode, options.locale);
       const prev = existingMap.get(botId);
 
       if (prev) {
@@ -416,6 +421,7 @@ export class PocketPetEngine {
         prev.redactedAlias = alias;
         prev.characterId = charId;
         prev.status = bot.status;
+        prev.machine = machine;
         prev.x = Math.max(minX, Math.min(maxX, prev.x));
         this.applyStatusToAiState(prev, false);
         nextPets.push(prev);
@@ -430,6 +436,7 @@ export class PocketPetEngine {
           redactedAlias: alias,
           characterId: charId,
           status: bot.status,
+          machine,
           x: Math.max(minX, Math.min(maxX, spawnX)),
           yOffset: 0,
           vy: 0,
@@ -496,6 +503,10 @@ export class PocketPetEngine {
           pet.aiState = 'wandering';
           pet.stateTimer = 2.5 + this.nextRand() * 2.5;
         }
+        break;
+      case 'Unknown':
+        pet.aiState = 'sitting';
+        pet.targetToyId = null;
         break;
     }
   }
@@ -2218,7 +2229,7 @@ export class PetTerrariumRenderer {
     const drawH = customImg ? spriteSize * 0.88 : spriteSize * spec.scale;
 
     ctx.save();
-    if (pet.status.kind === 'Paused') {
+    if (pet.status.kind === 'Paused' || pet.machine?.reachable === false) {
       ctx.filter = 'grayscale(85%) opacity(78%)';
     }
     ctx.translate(px, py);
@@ -2331,7 +2342,9 @@ export class PetTerrariumRenderer {
     const plateLabel =
       layout.broadcastMode && layout.rpgLevel && layout.rpgLevel >= 1
         ? `${rawPlateLabel} · Lv.${layout.rpgLevel}`
-        : rawPlateLabel;
+        : pet.machine
+          ? `${pet.machine.tag} · ${rawPlateLabel}`
+          : rawPlateLabel;
     const statusDotColor =
       pet.status.kind === 'Working'
         ? '#38bdf8'
@@ -2343,7 +2356,9 @@ export class PetTerrariumRenderer {
               ? '#fb923c'
               : pet.status.kind === 'Paused'
                 ? '#64748b'
-                : '#4ade80';
+                : pet.status.kind === 'Unknown'
+                  ? '#cbd5e1'
+                  : '#4ade80';
 
     ctx.restore();
     return { px, baseY, plateLabel, statusDotColor };

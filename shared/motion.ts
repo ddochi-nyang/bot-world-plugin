@@ -554,7 +554,7 @@ export class StageLayout {
         dy = clamped.y;
       }
       layout.botDesks.set(bot.id, { x: dx, y: dy, workerOffset: wOff });
-      layout.botNameToId.set(bot.name, bot.id);
+      if (!bot.machine) layout.botNameToId.set(bot.name, bot.id);
     });
 
     const designW = Math.max(100, theme.designSize[0]);

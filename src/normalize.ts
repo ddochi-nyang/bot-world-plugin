@@ -25,19 +25,19 @@ const CLOSED_ITEM_RETENTION_MS = 24 * 60 * 60 * 1000;
 
 type RawObj = Record<string, unknown>;
 
-function asObj(v: unknown): RawObj | null {
+export function asObj(v: unknown): RawObj | null {
   return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as RawObj) : null;
 }
 
-function asArray(v: unknown): unknown[] {
+export function asArray(v: unknown): unknown[] {
   return Array.isArray(v) ? v : [];
 }
 
-function asStr(v: unknown): string | null {
+export function asStr(v: unknown): string | null {
   return typeof v === 'string' ? v : null;
 }
 
-function asBool(v: unknown): boolean {
+export function asBool(v: unknown): boolean {
   return typeof v === 'boolean' ? v : false;
 }
 
@@ -158,6 +158,8 @@ function mergeRawBots(
   for (const item of rawBots) {
     const obj = asObj(item);
     if (!obj) continue;
+    // Bots on a paired server come in the same list. paired-machines.ts reads those.
+    if (obj.server !== undefined && obj.server !== null) continue;
     const id = asStr(obj.id);
     if (!id || !isSafeKey(id)) continue;
     validBots.push(obj);
@@ -314,7 +316,7 @@ export const MAX_QUESTION_OPTIONS = 6;
 const MAX_OPTION_LABEL_CHARS = 100;
 const MAX_OPTION_DETAIL_CHARS = 200;
 
-function sanitizeOptionText(raw: unknown, maxChars: number): string {
+export function sanitizeOptionText(raw: unknown, maxChars: number): string {
   if (typeof raw !== 'string') return '';
   const collapsed = scrubAll(raw)
     .replace(/[\x00-\x1f\x7f]+/g, ' ')

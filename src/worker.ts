@@ -67,6 +67,7 @@ import {
   sendQuickBotMessage,
   validateQuickMessageBody,
 } from './orca-cli.ts';
+import { withPairedMachines } from './paired-machines.ts';
 import { PollerSession } from './poller.ts';
 import './protocol.ts';
 import { redactLabel, scrubAll } from './redact.ts';
@@ -659,6 +660,7 @@ export class BotWorldWorkerController {
     desktopNotifications: boolean;
     stuckThresholdMin: number;
     bossRaidMode: BossRaidMode;
+    showPairedMachines: boolean;
     redactMode: boolean;
     pollIntervalSec: number;
     language: LanguageSetting;
@@ -671,6 +673,7 @@ export class BotWorldWorkerController {
     desktopNotifications: false,
     stuckThresholdMin: DEFAULT_STUCK_THRESHOLD_MIN,
     bossRaidMode: 'auto',
+    showPairedMachines: true,
     redactMode: false,
     pollIntervalSec: 5,
     language: 'auto',
@@ -814,6 +817,7 @@ export class BotWorldWorkerController {
     desktopNotifications: boolean;
     stuckThresholdMin: number;
     bossRaidMode: BossRaidMode;
+    showPairedMachines: boolean;
     redactMode: boolean;
     pollIntervalSec: number;
     language: LanguageSetting;
@@ -826,6 +830,7 @@ export class BotWorldWorkerController {
     let desktopNotifications = false;
     let stuckThresholdMin = DEFAULT_STUCK_THRESHOLD_MIN;
     let bossRaidMode: BossRaidMode = 'auto';
+    let showPairedMachines = true;
     let redactMode = false;
     let pollIntervalSec = 5;
     let language: LanguageSetting = 'auto';
@@ -856,6 +861,9 @@ export class BotWorldWorkerController {
         if (isValidBossRaidMode(all.bossRaidMode)) {
           bossRaidMode = all.bossRaidMode;
         }
+        if (typeof all.showPairedMachines === 'boolean') {
+          showPairedMachines = all.showPairedMachines;
+        }
         if (typeof all.redactMode === 'boolean') {
           redactMode = all.redactMode;
         }
@@ -876,6 +884,7 @@ export class BotWorldWorkerController {
       desktopNotifications,
       stuckThresholdMin,
       bossRaidMode,
+      showPairedMachines,
       redactMode,
       pollIntervalSec,
       language,
@@ -907,7 +916,9 @@ export class BotWorldWorkerController {
       locale,
     });
     const payload: BotWorldStatePayload = {
-      snapshot: safeSnapshot,
+      snapshot: this.lastSettings.showPairedMachines
+        ? withPairedMachines(safeSnapshot, this.session.botListFeed.machines, redact, locale)
+        : safeSnapshot,
       events: [],
       keyframes: [],
       activeTheme: this.prefs.activeTheme,

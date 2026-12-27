@@ -75,6 +75,7 @@ import {
   filterBotIds,
   getBotRedactedAlias,
   isFilterActive,
+  localSnapshot,
   orderedSnapshotBotIds,
 } from '../shared/filter.ts';
 import {
@@ -85,6 +86,7 @@ import {
 } from '../shared/git-theater.ts';
 import { effectiveLocale, getHostLocale, resolveUiLocale, tStrings } from '../shared/i18n.ts';
 import { setButtonContent, svgIcon } from '../shared/icons.ts';
+import { labelWithMachine } from '../shared/machine-badge.ts';
 import { MilestoneTracker, MotionDirector, ReplayController } from '../shared/motion.ts';
 import { computeOfficeBadges } from '../shared/office-badges.ts';
 import {
@@ -1697,7 +1699,7 @@ function renderReportModal(): void {
         locale,
       })
     : (state.payload.stuckAlerts ?? []);
-  const report = buildOfficeReport(state.payload.events, snap, {
+  const report = buildOfficeReport(state.payload.events, localSnapshot(snap), {
     redactMode,
     locale,
     weeklyTrend: state.payload.weeklyTrend,
@@ -2247,10 +2249,14 @@ function updateStageOverlayLabel(): void {
     return;
   }
   if (state.hoveredBotId && isSafeKey(state.hoveredBotId) && Object.hasOwn(snap.bots, state.hoveredBotId)) {
-    const hoverName = state.payload.redactMode
+    const { redactMode } = state.payload;
+    const hoveredBot = snap.bots[state.hoveredBotId];
+    const hoverName = redactMode
       ? getBotRedactedAlias(state.hoveredBotId, snap, locale)
-      : scrubAll(snap.bots[state.hoveredBotId].name);
-    stageOverlayNote.textContent = s.stageOverlayHover(hoverName);
+      : scrubAll(hoveredBot.name);
+    stageOverlayNote.textContent = s.stageOverlayHover(
+      labelWithMachine(hoverName, hoveredBot, redactMode, locale)
+    );
     return;
   }
   if (isPetMode()) {
@@ -2645,8 +2651,14 @@ function renderUi(): void {
     });
   }
 
+  // Messages only go to this machine's bots. Without this the bar would keep its last target while
+  // a bot on a paired machine is selected.
+  quickSendBar.root.classList.toggle(
+    'bw-bar-empty',
+    Boolean(state.selectedBotId && state.payload.snapshot.bots[state.selectedBotId]?.machine)
+  );
   quickSendBar.update({
-    snapshot: state.payload.snapshot,
+    snapshot: localSnapshot(state.payload.snapshot),
     selectedBotId: state.selectedBotId,
     redactMode,
     allowQuickSend: Boolean(state.payload.allowQuickSend),
@@ -2839,7 +2851,12 @@ function applyIncomingPayload(nextPayload: BotWorldStatePayload): void {
   if (!liveMilestones.isSeeded() || !hadPrev || !nextPayload.snapshot.initialSyncComplete) {
     liveMilestones.seedBaseline(nextPayload.events, nowMs);
   } else {
-    const newEvents = diffSnapshots(prevLiveSnapshot, nextPayload.snapshot, false, locale);
+    const newEvents = diffSnapshots(
+      localSnapshot(prevLiveSnapshot),
+      localSnapshot(nextPayload.snapshot),
+      false,
+      locale
+    );
     if (newEvents.length > 0) {
       liveMotion.enqueueEvents(newEvents, nextPayload.snapshot, theme, locale);
       petRenderer.engine.onEvents(newEvents, locale);

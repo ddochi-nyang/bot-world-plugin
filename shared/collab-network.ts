@@ -29,7 +29,7 @@ const DEFAULT_WINDOW_HOURS = 24;
 function resolveBotIdByName(snapshot: WorldSnapshot, name: string | null | undefined): string | null {
   if (!name) return null;
   for (const [id, bot] of Object.entries(snapshot.bots)) {
-    if (isSafeKey(id) && bot.name === name) return id;
+    if (isSafeKey(id) && !bot.machine && bot.name === name) return id;
   }
   return null;
 }

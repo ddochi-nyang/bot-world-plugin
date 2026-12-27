@@ -9,6 +9,7 @@ import {
   isWorkerVisibleOnStage,
 } from '../src/types.ts';
 import { tStrings } from './i18n.ts';
+import { visibleMachine } from './machine-badge.ts';
 
 export type StatusFilterPreset = 'all' | 'working' | 'needs_you' | 'error' | 'workers';
 
@@ -62,7 +63,22 @@ export function getBotRedactedAlias(
   return s.botGeneric;
 }
 
+/**
+ * The snapshot without bots on paired computers. Workers, items and messages belong to this
+ * computer's bots, and some are matched by name, which a remote bot can share.
+ */
+export function localSnapshot(snapshot: WorldSnapshot): WorldSnapshot {
+  const isLocal = (id: string): boolean => !snapshot.bots[id]?.machine;
+  if (Object.keys(snapshot.bots).every(isLocal)) return snapshot;
+  return {
+    ...snapshot,
+    bots: Object.fromEntries(Object.entries(snapshot.bots).filter(([id]) => isLocal(id))),
+    botOrder: snapshot.botOrder.filter(isLocal),
+  };
+}
+
 export function botHasActiveWorker(bot: BotState, snapshot: WorldSnapshot): boolean {
+  if (bot.machine) return false;
   if (bot.activeWorkerCount > 0) return true;
   for (const w of Object.values(snapshot.workers)) {
     if (!isWorkerActive(w)) continue;
@@ -121,16 +137,19 @@ export function matchesSearchQuery(
   if (q.length === 0) return true;
 
   const statusText = botStatusLabel(bot.status, options.locale).toLowerCase();
+  const machine = bot.machine && visibleMachine(bot.machine, options.redactMode, options.locale);
+  const machineText = machine ? `${machine.tag} ${machine.name}`.toLowerCase() : '';
   if (options.redactMode) {
     // Strict Redact Mode: NEVER inspect real bot name, specialty, task titles, tools, or worker titles
     const alias = getBotRedactedAlias(bot.id, options.snapshot, options.locale).toLowerCase();
-    return alias.includes(q) || statusText.includes(q);
+    return alias.includes(q) || statusText.includes(q) || machineText.includes(q);
   }
 
   const fields: string[] = [
     scrubAll(bot.name).toLowerCase(),
     scrubAll(bot.specialty).toLowerCase(),
     statusText,
+    machineText,
   ];
   if (bot.currentTaskTitle) {
     fields.push(scrubAll(bot.currentTaskTitle).toLowerCase());
@@ -139,7 +158,8 @@ export function matchesSearchQuery(
     fields.push(scrubAll(bot.currentTool).toLowerCase());
   }
 
-  for (const w of Object.values(options.snapshot.workers)) {
+  const workers = machine ? [] : Object.values(options.snapshot.workers);
+  for (const w of workers) {
     if (!isWorkerVisibleOnStage(w) && !isWorkerActive(w)) continue;
     if (w.parentBotId !== bot.id && w.parentBotName !== bot.name) continue;
     if (w.taskTitle) fields.push(scrubAll(w.taskTitle).toLowerCase());

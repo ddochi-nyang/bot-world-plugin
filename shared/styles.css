@@ -590,6 +590,12 @@ body {
   cursor: pointer;
 }
 
+.bw-bot-pill .bw-machine-badge {
+  margin-left: 5px;
+  padding: 0 4px;
+  font-size: 9px;
+}
+
 .bw-bot-pill:hover {
   background: var(--bw-hover-fill);
   color: var(--bw-hover-fg);
@@ -890,6 +896,22 @@ body {
 .bw-badge-idle {
   background: #166534;
   color: #f0fdf4;
+}
+
+.bw-badge-remote {
+  background: #334155;
+  color: #e2e8f0;
+}
+
+/* The background colour is set per machine, see shared/machine-badge.ts */
+.bw-machine-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #ffffff;
 }
 
 .bw-chip {
@@ -1819,6 +1841,11 @@ body {
 
 .bw-hidden {
   display: none !important;
+}
+
+/* Empties a bar but keeps its frame, so nothing around it moves */
+.bw-bar-empty > * {
+  visibility: hidden;
 }
 
 /* Bot RPG Level & Desk Props */
