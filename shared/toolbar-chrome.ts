@@ -681,7 +681,7 @@ export function syncToolbarChrome(chrome: ToolbarChrome, st: ToolbarSyncState): 
   setButtonContent(chrome.langBtn, 'globe', isPanel ? undefined : s.langToggleText);
   setTooltip(chrome.langBtn, s.tipLanguage, 'L');
   chrome.langBtn.setAttribute('aria-label', s.langToggleTitle);
-  chrome.langBtn.classList.toggle('bw-btn-active', isPanel && st.locale === 'ko');
+  chrome.langBtn.classList.toggle('bw-btn-active', isPanel && st.locale !== 'en');
 
   setButtonContent(chrome.helpBtn, 'help-circle');
   setTooltip(chrome.helpBtn, s.tipShortcuts, '?');

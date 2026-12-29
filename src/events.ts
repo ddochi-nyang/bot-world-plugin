@@ -51,7 +51,7 @@ export function extractWorkerSeq(
       const parsed = Number(summaryMatch[1]);
       if (isValidWorkerSeq(parsed)) return parsed;
     }
-    const providerMatch = /^(?:Worker|도우미)\s*#(\d+)(?:\s*\(.*\))?$/.exec(
+    const providerMatch = /^(?:Worker|도우미|子助手)\s*#(\d+)(?:\s*\(.*\))?$/.exec(
       safeStr(record.event.provider).trim()
     );
     if (providerMatch && providerMatch[1]) {
@@ -65,10 +65,10 @@ export function extractWorkerSeq(
 export function localizeWorkerLabel(rawLabel: string, locale: UiLocale): string {
   const s = tStrings(locale);
   const trimmed = rawLabel.trim();
-  if (trimmed.length === 0 || trimmed === '도우미' || trimmed === 'Worker') {
+  if (trimmed.length === 0 || trimmed === '도우미' || trimmed === 'Worker' || trimmed === '子助手') {
     return s.workerGeneric;
   }
-  const numberedWithProv = /^(?:도우미|Worker)\s*#(\d+)\s*\((.+)\)$/.exec(trimmed);
+  const numberedWithProv = /^(?:도우미|Worker|子助手)\s*#(\d+)\s*\((.+)\)$/.exec(trimmed);
   if (numberedWithProv && numberedWithProv[1] && numberedWithProv[2]) {
     const seq = Number(numberedWithProv[1]);
     const numbered =
@@ -77,14 +77,14 @@ export function localizeWorkerLabel(rawLabel: string, locale: UiLocale): string 
         : `${s.workerGeneric} #${numberedWithProv[1]}`;
     return `${numbered} (${numberedWithProv[2].trim()})`;
   }
-  const numberedMatch = /^(?:도우미|Worker)\s*#(\d+)$/.exec(trimmed);
+  const numberedMatch = /^(?:도우미|Worker|子助手)\s*#(\d+)$/.exec(trimmed);
   if (numberedMatch && numberedMatch[1]) {
     const seq = Number(numberedMatch[1]);
     return Number.isSafeInteger(seq) && seq >= 1
       ? s.workerNumbered(seq)
       : `${s.workerGeneric} #${numberedMatch[1]}`;
   }
-  const match = /^(?:도우미|Worker)\s*\((.+)\)$/.exec(trimmed);
+  const match = /^(?:도우미|Worker|子助手)\s*\((.+)\)$/.exec(trimmed);
   if (match && match[1]) {
     return s.workerWithProvider(match[1].trim());
   }
@@ -109,7 +109,7 @@ export function actorDisplayName(actor: ActorRef, locale: UiLocale = 'en'): stri
       const raw = safeStr(actor.raw);
       const trimmed = raw.trim();
       if (trimmed.length === 0) return s.unknownActor;
-      if (trimmed === '비공개' || trimmed === 'Private') {
+      if (trimmed === '비공개' || trimmed === 'Private' || trimmed === '隐私') {
         return s.privateLabel;
       }
       return raw;
@@ -561,6 +561,7 @@ export function formatEventSummaries(
 ): [string, string] {
   const s = tStrings(locale);
   const isKo = locale === 'ko';
+  const isZh = locale === 'zh';
   if (!event || typeof event !== 'object') {
     return [s.recordedEventFallback, s.recordedEventFallback];
   }
@@ -569,6 +570,11 @@ export function formatEventSummaries(
       const fromName = scrubAll(actorDisplayName(event.from, locale));
       const toName = scrubAll(actorDisplayName(event.to, locale));
       const subj = truncateChars(scrubAll(safeStr(event.subject)), 28);
+      if (isZh) {
+        const normal = subj.length === 0 ? `交接：${fromName} → ${toName}` : `交接：${subj}`;
+        const redacted = `${fromName} → ${toName}：任务交接`;
+        return [normal, redacted];
+      }
       if (isKo) {
         const normal = subj.length === 0 ? `인계: ${fromName} → ${toName}` : `인계: ${subj}`;
         const redacted = `${fromName} → ${toName}: 업무 인계`;
@@ -580,6 +586,9 @@ export function formatEventSummaries(
     }
     case 'Question': {
       const subj = truncateChars(scrubAll(safeStr(event.subject)), 26);
+      if (isZh) {
+        return [subj.length === 0 ? '? 提问' : `? ${subj}`, '? 提问'];
+      }
       if (isKo) {
         return [subj.length === 0 ? '? 질문' : `? ${subj}`, '? 질문'];
       }
@@ -587,6 +596,9 @@ export function formatEventSummaries(
     }
     case 'StatusReport': {
       const subj = truncateChars(scrubAll(safeStr(event.subject)), 26);
+      if (isZh) {
+        return [subj.length === 0 ? '状态汇报' : `汇报：${subj}`, '状态汇报'];
+      }
       if (isKo) {
         return [subj.length === 0 ? '상태 보고' : `보고: ${subj}`, '상태 보고'];
       }
@@ -594,6 +606,9 @@ export function formatEventSummaries(
     }
     case 'Reply': {
       const subj = truncateChars(scrubAll(safeStr(event.subject)), 26);
+      if (isZh) {
+        return [subj.length === 0 ? '已回复' : `回复：${subj}`, '已回复'];
+      }
       if (isKo) {
         return [subj.length === 0 ? '회신 전달' : `회신: ${subj}`, '회신 전달'];
       }
@@ -606,21 +621,28 @@ export function formatEventSummaries(
       );
       const rawTitle = safeNullableStr(event.taskTitle);
       const t = rawTitle && rawTitle.trim().length > 0 ? rawTitle : null;
-      const normal = isKo
+      const normal = isZh
         ? t
-          ? `도우미(${cleanProv}): ${truncateChars(scrubAll(t), 22)}`
-          : `도우미 시작 (${cleanProv})`
-        : t
-          ? `Worker(${cleanProv}): ${truncateChars(scrubAll(t), 22)}`
-          : `Worker started (${cleanProv})`;
+          ? `子助手(${cleanProv})：${truncateChars(scrubAll(t), 22)}`
+          : `子助手启动 (${cleanProv})`
+        : isKo
+          ? t
+            ? `도우미(${cleanProv}): ${truncateChars(scrubAll(t), 22)}`
+            : `도우미 시작 (${cleanProv})`
+          : t
+            ? `Worker(${cleanProv}): ${truncateChars(scrubAll(t), 22)}`
+            : `Worker started (${cleanProv})`;
       return [normal, s.workerNumbered(workerSeqHint)];
     }
     case 'WorkerDone': {
       const rawSubj = safeStr(event.subject);
       const subj =
-        rawSubj === '완료 보고' || rawSubj === 'Completed'
+        rawSubj === '완료 보고' || rawSubj === 'Completed' || rawSubj === '已完成'
           ? ''
           : truncateChars(scrubAll(rawSubj), 24);
+      if (isZh) {
+        return [subj.length === 0 ? '任务完成' : `完成：${subj}`, '任务完成'];
+      }
       if (isKo) {
         return [subj.length === 0 ? '완료 보고' : `완료: ${subj}`, '완료 보고'];
       }
@@ -629,9 +651,12 @@ export function formatEventSummaries(
     case 'WorkerFailed': {
       const rawSubj = safeStr(event.subject);
       const subj =
-        rawSubj === '작업 실패' || rawSubj === 'Task failed'
+        rawSubj === '작업 실패' || rawSubj === 'Task failed' || rawSubj === '任务失败'
           ? ''
           : truncateChars(scrubAll(rawSubj), 24);
+      if (isZh) {
+        return [subj.length === 0 ? '任务失败' : `失败：${subj}`, '任务失败'];
+      }
       if (isKo) {
         return [subj.length === 0 ? '작업 실패' : `실패: ${subj}`, '작업 실패'];
       }
@@ -640,19 +665,31 @@ export function formatEventSummaries(
     case 'Escalation': {
       const rawReason = safeStr(event.reason);
       const clean =
-        rawReason === '승인/개입 필요' || rawReason === '승인/차단' || rawReason === 'Needs approval'
+        rawReason === '승인/개입 필요' ||
+        rawReason === '승인/차단' ||
+        rawReason === 'Needs approval' ||
+        rawReason === '需要审批/介入'
           ? ''
           : truncateChars(scrubAll(rawReason), 24);
+      if (isZh) {
+        return [clean.length === 0 ? '需要审批/介入' : `请求协助：${clean}`, '需要审批/介入'];
+      }
       if (isKo) {
         return [clean.length === 0 ? '승인/개입 필요' : `개입 필요: ${clean}`, '승인/개입 필요'];
       }
       return [clean.length === 0 ? 'Needs approval' : `Needs help: ${clean}`, 'Needs approval'];
     }
     case 'ApprovalClosed':
+      if (isZh) return ['已批准 · 恢复运行', '恢复运行'];
       return isKo ? ['승인 완료 · 재개', '재개'] : ['Approved · Resumed', 'Resumed'];
     case 'ItemNeedsYou': {
       const num = safeNum(event.number);
       const cleanTitle = truncateChars(scrubAll(safeStr(event.title)), 22);
+      if (isZh) {
+        const normal =
+          cleanTitle.length === 0 ? `待你处理 (#${num})` : `待你处理 (#${num})：${cleanTitle}`;
+        return [normal, `待你处理 (#${num})`];
+      }
       if (isKo) {
         const normal =
           cleanTitle.length === 0
@@ -669,11 +706,15 @@ export function formatEventSummaries(
     case 'BossReplied': {
       const itemNumber = safeNullableNum(event.itemNumber);
       if (itemNumber !== null) {
+        if (isZh) return [`老板已回复 (#${itemNumber})`, `老板已回复 (#${itemNumber})`];
         return isKo
           ? [`사장님 응답 (#${itemNumber})`, `사장님 응답 (#${itemNumber})`]
           : [`Owner replied (#${itemNumber})`, `Owner replied (#${itemNumber})`];
       }
       const subj = truncateChars(scrubAll(safeStr(event.subject)), 22);
+      if (isZh) {
+        return [subj.length === 0 ? '老板已回复' : `老板回复：${subj}`, '老板已回复'];
+      }
       if (isKo) {
         return [subj.length === 0 ? '사장님 응답' : `사장님 응답: ${subj}`, '사장님 응답'];
       }
@@ -682,6 +723,11 @@ export function formatEventSummaries(
     case 'ItemDone': {
       const num = safeNum(event.number);
       const cleanTitle = truncateChars(scrubAll(safeStr(event.title)), 22);
+      if (isZh) {
+        const normal =
+          cleanTitle.length === 0 ? `事项完成 (#${num})` : `事项完成 (#${num})：${cleanTitle}`;
+        return [normal, `事项完成 (#${num})`];
+      }
       if (isKo) {
         const normal =
           cleanTitle.length === 0
@@ -698,6 +744,11 @@ export function formatEventSummaries(
     case 'ItemCanceled': {
       const num = safeNum(event.number);
       const cleanTitle = truncateChars(scrubAll(safeStr(event.title)), 22);
+      if (isZh) {
+        const normal =
+          cleanTitle.length === 0 ? `事项取消 (#${num})` : `事项取消 (#${num})：${cleanTitle}`;
+        return [normal, `事项取消 (#${num})`];
+      }
       if (isKo) {
         const normal =
           cleanTitle.length === 0
@@ -714,6 +765,9 @@ export function formatEventSummaries(
     case 'BotWorking': {
       const rawTool = safeNullableStr(event.tool);
       const t = rawTool && rawTool.trim().length > 0 ? rawTool : null;
+      if (isZh) {
+        return [t ? `工作中 (${scrubAll(t)})` : '工作中', '工作中'];
+      }
       if (isKo) {
         return [t ? `작업 중 (${scrubAll(t)})` : '작업 중', '작업 중'];
       }
@@ -722,19 +776,27 @@ export function formatEventSummaries(
     case 'ToolChanged': {
       const rawTool = safeNullableStr(event.tool);
       const t = rawTool && rawTool.trim().length > 0 ? rawTool : null;
+      if (isZh) {
+        return [t ? `切换工具：${scrubAll(t)}` : '工作中', '工作中'];
+      }
       if (isKo) {
         return [t ? `도구 전환: ${scrubAll(t)}` : '작업 중', '작업 중'];
       }
       return [t ? `Tool: ${scrubAll(t)}` : 'Working', 'Working'];
     }
     case 'BotIdle':
+      if (isZh) return ['空闲', '空闲'];
       return isKo ? ['대기 중', '대기 중'] : ['Idle', 'Idle'];
     case 'WaitingAnswer':
+      if (isZh) return ['等待回复', '等待回复'];
       return isKo ? ['응답 대기', '응답 대기'] : ['Waiting for reply', 'Waiting for reply'];
     case 'BotFailed': {
       const rawMsg = safeNullableStr(event.message);
       const trimmed = rawMsg && rawMsg.trim().length > 0 ? rawMsg.trim() : null;
       const m = trimmed ? localizeBotErrorMessage(trimmed, locale) : null;
+      if (isZh) {
+        return [m ? `出错：${truncateChars(scrubAll(m), 24)}` : '发生错误', '发生错误'];
+      }
       if (isKo) {
         return [m ? `오류: ${truncateChars(scrubAll(m), 24)}` : '오류 발생', '오류 발생'];
       }
@@ -742,6 +804,15 @@ export function formatEventSummaries(
     }
     case 'AutomationRun': {
       const name = truncateChars(scrubAll(safeStr(event.automationName)), 20);
+      if (isZh) {
+        const normal = event.success
+          ? event.noReply
+            ? `定时巡检无异常：${name}`
+            : `定时巡检完成：${name}`
+          : `定时巡检失败：${name}`;
+        const redacted = event.success ? '定时巡检完成' : '定时巡检失败';
+        return [normal, redacted];
+      }
       if (isKo) {
         const normal = event.success
           ? event.noReply
@@ -760,13 +831,17 @@ export function formatEventSummaries(
       return [normal, redacted];
     }
     case 'BotPaused':
+      if (isZh) return ['已暂停', '已暂停'];
       return isKo ? ['일시 정지', '일시 정지'] : ['Paused', 'Paused'];
     case 'WorkerExited':
+      if (isZh) return ['子助手已退出', '子助手离场'];
       return isKo ? ['도우미 종료', '도우미 퇴장'] : ['Worker exited', 'Worker left'];
     case 'WorkerReleased':
+      if (isZh) return ['子助手离场', '子助手离场'];
       return isKo ? ['도우미 퇴장', '도우미 퇴장'] : ['Worker left', 'Worker left'];
     case 'BotJoined': {
       const cleanName = scrubAll(safeStr(event.botName));
+      if (isZh) return [`新机器人入驻：${cleanName}`, `新机器人入驻 (${cleanName})`];
       return isKo
         ? [`새 봇 합류: ${cleanName}`, `새 봇 합류 (${cleanName})`]
         : [`Bot joined: ${cleanName}`, `Bot joined (${cleanName})`];
