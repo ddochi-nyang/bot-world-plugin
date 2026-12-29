@@ -149,11 +149,12 @@ export function applyStatus(snapshot: WorldSnapshot, env: CliEnvelope<unknown>):
   }
 }
 
+/** Returns the ids of the bots it found, which are all bots of this computer. */
 function mergeRawBots(
   snapshot: WorldSnapshot,
   rawBots: unknown[],
   authoritativeOrder: boolean
-): void {
+): string[] {
   const validBots: RawObj[] = [];
   for (const item of rawBots) {
     const obj = asObj(item);
@@ -206,13 +207,24 @@ function mergeRawBots(
       }
     }
   }
+  return validBots.map((b) => String(b.id));
 }
 
-export function applyBotList(snapshot: WorldSnapshot, env: CliEnvelope<unknown>): void {
+/** Returns the ids of the bots it names on this computer. */
+export function applyBotList(snapshot: WorldSnapshot, env: CliEnvelope<unknown>): string[] {
   applyRuntimeMeta(snapshot, env._meta?.runtimeId ?? null);
   const res = asObj(env.result);
-  if (!res) return;
-  mergeRawBots(snapshot, asArray(res.bots), true);
+  if (!res) return [];
+  return mergeRawBots(snapshot, asArray(res.bots), true);
+}
+
+/** Takes out a bot that was deleted in Orca, with its items. */
+export function removeBot(snapshot: WorldSnapshot, botId: string): void {
+  safeDelete(snapshot.bots, botId);
+  snapshot.botOrder = snapshot.botOrder.filter((id) => id !== botId);
+  for (const [uid, item] of Object.entries(snapshot.items)) {
+    if (item.ownerBotId === botId) safeDelete(snapshot.items, uid);
+  }
 }
 
 export function isRawInboxHeader(title: string): boolean {
@@ -520,15 +532,13 @@ function resolveChildParentBot(
   return null;
 }
 
-export function applyWorktreePs(snapshot: WorldSnapshot, env: CliEnvelope<unknown>): void {
+/** Returns the ids of the bots it names. There are none when Orca could not read them. */
+export function applyWorktreePs(snapshot: WorldSnapshot, env: CliEnvelope<unknown>): string[] {
   applyRuntimeMeta(snapshot, env._meta?.runtimeId ?? null);
   const res = asObj(env.result);
-  if (!res) return;
+  if (!res) return [];
 
-  const otherBots = asArray(res.otherBots);
-  if (otherBots.length > 0) {
-    mergeRawBots(snapshot, otherBots, false);
-  }
+  const namedBots = mergeRawBots(snapshot, asArray(res.otherBots), false);
 
   const worktreeBot = new Map<string, string>();
   const paneToBot = new Map<string, string>();
@@ -618,6 +628,7 @@ export function applyWorktreePs(snapshot: WorldSnapshot, env: CliEnvelope<unknow
 
   resolveWorkerParents(snapshot);
   recomputeBotStatuses(snapshot, parentAgentsByBot);
+  return namedBots;
 }
 
 export function applyWorkerList(snapshot: WorldSnapshot, env: CliEnvelope<unknown>): void {

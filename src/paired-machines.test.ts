@@ -41,26 +41,45 @@ const LAPTOP = {
   onClient: 'private-install-9',
   bots: [{ id: 'r-fern', name: 'Fern' }],
 };
+const CEDAR = { ...LOCAL_BOTS[1], id: 'l-cedar', name: 'Cedar' };
 const PAIRED_RESULT = { bots: [...LOCAL_BOTS, ...STUDIO_BOTS], unreachable: [], clients: [LAPTOP] };
 const LOCAL_RESULT = { bots: LOCAL_BOTS, unreachable: [] };
 
 type FakeOrca = { client: OrcaClient; botCalls: string[]; setTool: (tool: string) => void };
+type FakeOrcaOptions = {
+  runtimeId?: () => string;
+  /** This machine's bots. */
+  bots?: () => typeof LOCAL_BOTS;
+  /** The ones that `worktree ps` names, which is all of them, or none if Orca could not read them. */
+  otherBots?: () => typeof LOCAL_BOTS | undefined;
+  /** Bots that wait for an answer from the owner. */
+  asking?: string[];
+};
 
 /** An Orca that, like the real one, refuses per-bot commands for bots it does not run itself. */
-function fakeOrca(botList: () => Promise<unknown>, runtimeId = () => 'rt-1'): FakeOrca {
+function fakeOrca(
+  botList: () => Promise<unknown>,
+  {
+    runtimeId = () => 'rt-1',
+    bots = () => LOCAL_BOTS,
+    otherBots = bots,
+    asking = [],
+  }: FakeOrcaOptions = {}
+): FakeOrca {
   let tool = 'read_file';
   const botCalls: string[] = [];
-  const ok = (result: unknown): CliEnvelope<unknown> => ({
+  const ok = (result: unknown, runtime = runtimeId()): CliEnvelope<unknown> => ({
     ok: true,
     result,
-    _meta: { runtimeId: runtimeId() },
+    _meta: { runtimeId: runtime },
   });
   const forBot = (name: string, result: (id: string) => unknown): CliEnvelope<unknown> => {
     botCalls.push(name);
-    const bot = LOCAL_BOTS.find((b) => b.name === name);
+    const bot = bots().find((b) => b.name === name);
     if (!bot) throw new OrcaCliError('non_zero_exit', `invalid_argument: No bot named ${name}`);
     return ok(result(bot.id));
   };
+  const question = (botId: string) => ({ uid: `q-${botId}`, number: 1, title: 'Ship?', status: 'needs_you' });
   return {
     botCalls,
     setTool: (next) => {
@@ -70,9 +89,18 @@ function fakeOrca(botList: () => Promise<unknown>, runtimeId = () => 'rt-1'): Fa
       isStopped: () => false,
       status: async () =>
         ok({ runtime: { state: 'ready', reachable: true, runtimeId: runtimeId() } }),
-      botList: async () => ok(await botList()),
-      botChats: async (name) => forBot(name, () => ({ bot: name, chats: [] })),
-      botItemList: async (name) => forBot(name, (botId) => ({ botId, botName: name, items: [] })),
+      botList: async () => {
+        const runtime = runtimeId();
+        return ok(await botList(), runtime);
+      },
+      botChats: async (name) =>
+        forBot(name, (botId) => ({ bot: name, chats: [{ id: `home-${botId}`, home: true }] })),
+      botItemList: async (name) =>
+        forBot(name, (botId) => ({
+          botId,
+          botName: name,
+          items: asking.includes(name) ? [question(botId)] : [],
+        })),
       worktreePs: async () =>
         ok({
           worktrees: [
@@ -91,7 +119,7 @@ function fakeOrca(botList: () => Promise<unknown>, runtimeId = () => 'rt-1'): Fa
               ],
             },
           ],
-          otherBots: LOCAL_BOTS,
+          otherBots: otherBots(),
         }),
       orchestrationInbox: async () => ok({ messages: [] }),
       orchestrationWorkerList: async () => ok({ workers: [] }),
@@ -100,6 +128,21 @@ function fakeOrca(botList: () => Promise<unknown>, runtimeId = () => 'rt-1'): Fa
       automationsRuns: async () => ok({ runs: [] }),
     },
   };
+}
+
+/** A `bot list` that answers each call when told to. */
+function slowBotList() {
+  const answers: Array<(result: unknown) => void> = [];
+  return { answers, botList: () => new Promise<unknown>((resolve) => answers.push(resolve)) };
+}
+
+const timedOut = () => new OrcaCliError('timeout', 'CLI command timed out after 8000ms');
+
+/** A session that hardly waits for a slow `bot list`. */
+function quickSession(): PollerSession {
+  const session = new PollerSession();
+  session.botListFeed.graceMs = 5;
+  return session;
 }
 
 async function mountBotWorld(orca: FakeOrca, settings: Record<string, unknown> = {}) {
@@ -487,6 +530,27 @@ describe('Paired machines: reading `bot list`', () => {
 });
 
 describe('Paired machines: polling', () => {
+  test('no command runs longer than the limit, whatever its caller asks for', async () => {
+    const seen: number[] = [];
+    const cli = new OrcaCli({
+      runner: async (_binary, _args, options) => {
+        seen.push(options.timeoutMs);
+        return { stdout: JSON.stringify({ ok: true, result: {} }), stderr: '', exitCode: 0 };
+      },
+    });
+    for (const asked of [60_000, Number.POSITIVE_INFINITY, 1_500.7, 0, -5, Number.NaN]) {
+      await cli.runEnvelope(['status', '--json'], asked);
+    }
+    assert.deepEqual(seen, [
+      MAX_CLI_TIMEOUT_MS,
+      MAX_CLI_TIMEOUT_MS,
+      1_500,
+      100,
+      100,
+      DEFAULT_CLI_TIMEOUT_MS,
+    ]);
+  });
+
   test('polls only this machine and finishes the first sync', async () => {
     const orca = fakeOrca(async () => PAIRED_RESULT);
     const session = new PollerSession();
@@ -499,16 +563,9 @@ describe('Paired machines: polling', () => {
   });
 
   test('does not wait for a slow machine, and picks up its answer on a later tick', async () => {
-    let answer!: (result: unknown) => void;
-    let calls = 0;
-    const orca = fakeOrca(() => {
-      calls++;
-      return new Promise((resolve) => {
-        answer = resolve;
-      });
-    });
-    const session = new PollerSession();
-    session.botListFeed.graceMs = 5;
+    const { answers, botList } = slowBotList();
+    const orca = fakeOrca(botList);
+    const session = quickSession();
     const reachable = () => session.botListFeed.machines.map((m) => m.reachable);
 
     const first = await session.step(orca.client);
@@ -516,9 +573,9 @@ describe('Paired machines: polling', () => {
     assert.equal(first.snapshot?.bots['l-atlas'].status.kind, 'Working');
     assert.equal(first.snapshot?.initialSyncComplete, false, 'the first list is still to come');
     await session.step(orca.client, { forceFull: true });
-    assert.equal(calls, 1, 'one call at a time');
+    assert.equal(answers.length, 1, 'one call at a time');
 
-    answer(PAIRED_RESULT);
+    answers[0](PAIRED_RESULT);
     await flush();
     assert.deepEqual(reachable(), [], 'nothing changes between ticks');
     const later = await session.step(orca.client);
@@ -528,56 +585,215 @@ describe('Paired machines: polling', () => {
     assert.equal((await session.step(orca.client)).snapshot, null, 'nothing new, nothing sent');
 
     await session.step(orca.client, { forceFull: true });
-    answer({ bots: LOCAL_BOTS, unreachable: [{ name: STUDIO.name }], clients: [LAPTOP] });
+    answers[1]({ bots: LOCAL_BOTS, unreachable: [{ name: STUDIO.name }], clients: [LAPTOP] });
     await flush();
     assert.ok((await session.step(orca.client)).snapshot, 'a machine that went offline is news');
     assert.deepEqual(reachable(), [false, true]);
   });
 
-  test('a failed call keeps the last known machines', async () => {
+  test('polls every bot before the first sync is over, however late it is named', async () => {
+    // `worktree ps` names no bot, or only one, so a slow `bot list` is the first to name the others
+    for (const known of [undefined, LOCAL_BOTS.slice(0, 1)]) {
+      const { answers, botList } = slowBotList();
+      const orca = fakeOrca(botList, { otherBots: () => known, asking: ['Beacon'] });
+      const session = quickSession();
+      await session.step(orca.client);
+      await session.step(orca.client);
+      answers[0](LOCAL_RESULT);
+      await flush();
+      for (let tick = 0; tick < 2 && !session.snapshot.initialSyncComplete; tick++) {
+        await session.step(orca.client);
+      }
+      assert.equal(session.snapshot.initialSyncComplete, true);
+      assert.deepEqual(
+        Object.values(session.snapshot.bots).map((bot) => [bot.homeChatId, bot.needsYouCount]),
+        [['home-l-atlas', 0], ['home-l-beacon', 1]]
+      );
+    }
+  });
+
+  test('takes the office for empty only when `bot list` says so', async () => {
+    const empty = quickSession();
+    await empty.step(fakeOrca(async () => ({ bots: [] }), { otherBots: () => undefined }).client);
+    assert.equal(empty.snapshot.initialSyncComplete, true);
+
+    let works = false;
+    const orca = fakeOrca(
+      async () => {
+        if (!works) throw timedOut();
+        return LOCAL_RESULT;
+      },
+      { otherBots: () => undefined, asking: ['Beacon'] }
+    );
+    const session = quickSession();
+    await session.step(orca.client);
+    assert.equal(session.snapshot.initialSyncComplete, false, 'nothing is known yet');
+    works = true;
+    await session.step(orca.client, { forceFull: true });
+    assert.equal(session.snapshot.initialSyncComplete, true);
+    assert.equal(session.snapshot.bots['l-beacon'].needsYouCount, 1);
+  });
+
+  test('a failed call keeps the last known machines, and after two they are offline', async () => {
     let fail = false;
     const orca = fakeOrca(async () => {
-      if (fail) throw new OrcaCliError('timeout', 'CLI command timed out after 8000ms');
+      if (fail) throw timedOut();
       return PAIRED_RESULT;
     });
     const session = new PollerSession();
-    await session.step(orca.client);
+    const reachable = () => session.botListFeed.machines.map((m) => m.reachable);
+    const refresh = () => session.step(orca.client, { forceFull: true });
+    await refresh();
     fail = true;
-    await session.step(orca.client, { forceFull: true });
-    assert.equal(session.botListFeed.machines.length, 2);
+    await refresh();
+    assert.deepEqual(reachable(), [true, true], 'one failure says little');
     assert.equal(session.snapshot.runtime.connected, true);
+    await refresh();
+    await refresh();
+    assert.deepEqual(reachable(), [false, false]);
+    assert.deepEqual(session.botListFeed.machines.map((m) => m.bots.length), [2, 1]);
+    fail = false;
+    await refresh();
+    assert.deepEqual(reachable(), [true, true]);
 
     const neverWorked = new PollerSession();
     await neverWorked.step(orca.client);
     assert.equal(neverWorked.snapshot.initialSyncComplete, true, 'a failure does not block sync');
   });
 
-  test('ignores an answer from before Orca restarted', async () => {
-    for (const arrivesFirst of [true, false]) {
+  test('a restart of Orca clears the machines, and only one `bot list` runs at a time', async () => {
+    // The new runtime id is first seen in `status`, or in the calls that run on every tick
+    for (const forceFull of [true, false]) {
       let runtime = 'rt-1';
-      const answers: Array<(result: unknown) => void> = [];
-      const orca = fakeOrca(
-        () => new Promise((resolve) => answers.push(resolve)),
-        () => runtime
-      );
-      const session = new PollerSession();
-      session.botListFeed.graceMs = 5;
+      const { answers, botList } = slowBotList();
+      const orca = fakeOrca(botList, { runtimeId: () => runtime });
+      const session = quickSession();
       await session.step(orca.client);
-      if (arrivesFirst) answers[0](PAIRED_RESULT);
-      await flush();
-      runtime = 'rt-2';
-      await session.step(orca.client, { forceFull: true });
-      assert.equal(answers.length, 2, 'the new runtime is asked again');
-      if (!arrivesFirst) answers[0](PAIRED_RESULT);
-      await flush();
-      await session.step(orca.client);
-      assert.deepEqual(session.botListFeed.machines, []);
-
-      answers[1](PAIRED_RESULT);
+      answers[0](PAIRED_RESULT);
       await flush();
       await session.step(orca.client);
       assert.equal(session.botListFeed.machines.length, 2);
+      assert.equal(session.snapshot.initialSyncComplete, true);
+
+      await session.step(orca.client, { forceFull: true });
+      runtime = 'rt-2';
+      await session.step(orca.client, { forceFull });
+      assert.deepEqual(session.botListFeed.machines, [], 'what the old runtime said is gone');
+      assert.equal(session.snapshot.initialSyncComplete, false);
+      assert.equal(answers.length, 2, 'the call to the old runtime still takes up a slot');
+
+      answers[1](PAIRED_RESULT);
+      await flush();
+      assert.equal(answers.length, 3, 'the new runtime is asked as soon as that call is over');
+      await session.step(orca.client);
+      assert.deepEqual(session.botListFeed.machines, [], 'an answer from before the restart');
+
+      answers[2](PAIRED_RESULT);
+      await flush();
+      await session.step(orca.client);
+      assert.equal(session.botListFeed.machines.length, 2);
+      assert.equal(session.snapshot.initialSyncComplete, true);
     }
+  });
+
+  test("keeps up with this machine's bots while `bot list` keeps failing", async () => {
+    let bots = LOCAL_BOTS;
+    let fail = false;
+    let runtime = 'rt-1';
+    const orca = fakeOrca(
+      async () => {
+        if (fail) throw timedOut();
+        return { ...PAIRED_RESULT, bots: [...bots, ...STUDIO_BOTS] };
+      },
+      { bots: () => bots, asking: ['Beacon'], runtimeId: () => runtime }
+    );
+    const session = quickSession();
+    await session.step(orca.client);
+    assert.equal(Object.keys(session.snapshot.items).length, 1);
+
+    fail = true;
+    bots = [{ ...LOCAL_BOTS[0], paused: true }, CEDAR];
+    await session.step(orca.client, { forceFull: true });
+    assert.deepEqual(session.snapshot.botOrder, ['l-atlas', 'l-cedar']);
+    assert.deepEqual(Object.keys(session.snapshot.bots), ['l-atlas', 'l-cedar']);
+    assert.equal(session.snapshot.bots['l-atlas'].status.kind, 'Paused');
+    assert.deepEqual(session.snapshot.items, {}, 'a deleted bot takes its questions along');
+
+    // A bot that was deleted during a restart cannot be asked for its items any more
+    runtime = 'rt-2';
+    bots = [CEDAR];
+    await session.step(orca.client, { forceFull: true });
+    assert.deepEqual(Object.keys(session.snapshot.bots), ['l-cedar']);
+    assert.equal(session.snapshot.initialSyncComplete, true);
+  });
+
+  test('an older answer neither drops a new bot nor brings a deleted one back', async () => {
+    let bots = LOCAL_BOTS;
+    const { answers, botList } = slowBotList();
+    const orca = fakeOrca(botList, { bots: () => bots });
+    const session = quickSession();
+    const names = () => Object.values(session.snapshot.bots).map((bot) => bot.name);
+    await session.step(orca.client);
+    answers[0](LOCAL_RESULT);
+    await flush();
+    await session.step(orca.client, { forceFull: true });
+
+    bots = [LOCAL_BOTS[0], CEDAR];
+    await session.step(orca.client);
+    assert.deepEqual(names(), ['Atlas', 'Cedar']);
+    answers[1](LOCAL_RESULT);
+    await flush();
+    await session.step(orca.client);
+    assert.deepEqual(names(), ['Atlas', 'Cedar']);
+  });
+
+  test('`bot list` decides which bots exist when `worktree ps` names none', async () => {
+    let result: unknown = LOCAL_RESULT;
+    const orca = fakeOrca(
+      async () => {
+        if (!result) throw timedOut();
+        return result;
+      },
+      { otherBots: () => undefined }
+    );
+    const session = quickSession();
+    await session.step(orca.client);
+    for (const [next, left] of [
+      [null, 2],
+      [{ bots: [] }, 2],
+      [{ bots: LOCAL_BOTS.slice(0, 1) }, 1],
+    ] as const) {
+      result = next;
+      await session.step(orca.client, { forceFull: true });
+      assert.equal(Object.keys(session.snapshot.bots).length, left);
+      assert.equal(session.snapshot.botOrder.length, left);
+    }
+  });
+
+  test('a `bot list` that keeps failing takes up a slot less and less often', async () => {
+    let calls = 0;
+    let fail = true;
+    const orca = fakeOrca(async () => {
+      calls++;
+      if (fail) throw timedOut();
+      return PAIRED_RESULT;
+    });
+    const session = quickSession();
+    const runFor = async (seconds: number) => {
+      calls = 0;
+      for (const end = session.elapsedMs + seconds * 1000; session.elapsedMs < end; ) {
+        await session.step(orca.client);
+      }
+      return calls;
+    };
+    // The list is due every 25 seconds, so about 12 times in 5 minutes
+    assert.ok((await runFor(300)) <= 5, `${calls} calls`);
+    calls = 0;
+    await session.step(orca.client, { forceFull: true });
+    assert.equal(calls, 1, 'a refresh asks at once');
+    fail = false;
+    await session.step(orca.client, { forceFull: true });
+    assert.ok((await runFor(300)) >= 11, `${calls} calls once it works again`);
   });
 });
 

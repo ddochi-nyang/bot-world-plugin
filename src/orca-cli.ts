@@ -818,6 +818,11 @@ export type OrcaCliOptions = {
   execFileFn?: ExecFileFn;
 };
 
+function clampCliTimeout(ms: number): number {
+  if (Number.isNaN(ms)) return DEFAULT_CLI_TIMEOUT_MS;
+  return Math.max(100, Math.min(MAX_CLI_TIMEOUT_MS, Math.trunc(ms)));
+}
+
 export class OrcaCli implements OrcaClient {
   private readonly binaryPath: string | null;
   private readonly useDiscoveredBinary: boolean;
@@ -857,8 +862,7 @@ export class OrcaCli implements OrcaClient {
         : defaultExecFileRunner;
       this.binaryPath = discoverOrcaBinary(this.discoveryOptions);
     }
-    const rawTimeout = options?.timeoutMs ?? DEFAULT_CLI_TIMEOUT_MS;
-    this.timeoutMs = Math.max(100, Math.min(MAX_CLI_TIMEOUT_MS, Math.trunc(rawTimeout)));
+    this.timeoutMs = clampCliTimeout(options?.timeoutMs ?? DEFAULT_CLI_TIMEOUT_MS);
     this.env =
       options?.env ??
       buildMinimalSafeEnv(options?.sourceEnv, {
@@ -929,7 +933,7 @@ export class OrcaCli implements OrcaClient {
     await this.acquireSlot();
     try {
       const res = await this.runner(execPath, args, {
-        timeoutMs,
+        timeoutMs: clampCliTimeout(timeoutMs),
         maxBufferBytes: MAX_CLI_OUTPUT_BYTES,
         env: this.env,
         signal: this.abortController.signal,
