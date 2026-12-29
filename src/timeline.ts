@@ -213,6 +213,8 @@ function sanitizeBotStatus(raw: unknown): BotActivityStatus {
         kind: 'Error',
         message: typeof raw.message === 'string' ? scrubAll(raw.message) : null,
       };
+    case 'Unknown':
+      return { kind: 'Unknown' };
     case 'Idle':
     default:
       return { kind: 'Idle' };

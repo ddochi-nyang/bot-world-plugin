@@ -23,6 +23,7 @@ import {
   utf8JsonBytes,
   validateCustomAssetDataUrl,
 } from '../shared/creator-studio.ts';
+import { localSnapshot } from '../shared/filter.ts';
 import {
   effectiveLocale,
   localizeBotErrorMessage,
@@ -1006,7 +1007,13 @@ export class BotWorldWorkerController {
       totalBytes = utf8ByteLength(payload);
     }
 
-    // If snapshot alone still exceeds MAX_IPC_PAYLOAD_BYTES, trim non-critical snapshot tails
+    // If snapshot alone still exceeds MAX_IPC_PAYLOAD_BYTES, bots on paired machines go first. All
+    // the rest of it is about this machine.
+    if (totalBytes > MAX_IPC_PAYLOAD_BYTES) {
+      payload.snapshot = localSnapshot(payload.snapshot);
+      totalBytes = utf8ByteLength(payload);
+    }
+    // Then trim non-critical snapshot tails
     while (totalBytes > MAX_IPC_PAYLOAD_BYTES && payload.snapshot.recentMessages.length > 0) {
       payload.snapshot.recentMessages.splice(
         0,

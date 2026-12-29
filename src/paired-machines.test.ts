@@ -32,15 +32,17 @@ import {
 } from './orca-cli.ts';
 import { machineTag, readPairedMachines, withPairedMachines } from './paired-machines.ts';
 import { PollerSession } from './poller.ts';
+import { TimelineBuffer } from './timeline.ts';
 import type {
   BotState,
+  BotWorldStatePayload,
   UiLocale,
   WorkerState,
   WorldEvent,
   WorldEventRecord,
   WorldSnapshot,
 } from './types.ts';
-import { BotWorldWorkerController, prepareSnapshotForUi } from './worker.ts';
+import { BotWorldWorkerController, MAX_IPC_PAYLOAD_BYTES, prepareSnapshotForUi } from './worker.ts';
 
 // Every name and id below is made up. `private-…` stands for ids that must stay in the worker.
 const LOCAL_BOTS = [
@@ -188,6 +190,7 @@ async function mountBotWorld(orca: FakeOrca, settings: Record<string, unknown> =
   return {
     host,
     worker,
+    controller,
     sent,
     changeSetting,
     tick: async (force = false) => {
@@ -985,6 +988,38 @@ describe('Paired machines: worker payload', () => {
     }
   });
 
+  test('an answer that is too big loses old history, then remote bots, then local data', async () => {
+    const world = await mountBotWorld(fakeOrca(async () => PAIRED_RESULT));
+    try {
+      await world.tick(true);
+      const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+      const trimmed = async (fill: (payload: BotWorldStatePayload, room: number) => void) => {
+        const payload = { ...structuredClone(await world.state()), keyframes: [], events: [] };
+        fill(payload, MAX_IPC_PAYLOAD_BYTES - bytes(payload));
+        assert.ok(bytes(payload) > MAX_IPC_PAYLOAD_BYTES);
+        world.controller['trimPayloadToBudget'](payload);
+        assert.ok(bytes(payload) <= MAX_IPC_PAYLOAD_BYTES);
+        return payload;
+      };
+      const event: WorldEvent = { kind: 'BotIdle', botId: 'l-atlas', botName: 'Atlas' };
+      const long = await trimmed((payload, room) => {
+        const record = { timestampMs: 1, summary: 'x'.repeat(room / 50), redactedSummary: '', event };
+        payload.events = Array(50).fill(record);
+      });
+      assert.ok(long.events.length > 0, 'only the oldest part of a long history goes');
+      assert.equal(long.snapshot.botOrder.length, 5);
+
+      const full = await trimmed(({ snapshot }, room) => {
+        snapshot.recentMessages = [{ subject: 'x'.repeat(room) }] as never;
+      });
+      assert.deepEqual(full.snapshot.botOrder, ['l-atlas', 'l-beacon']);
+      assert.deepEqual(Object.keys(full.snapshot.bots), ['l-atlas', 'l-beacon']);
+      assert.equal(full.snapshot.recentMessages.length, 1);
+    } finally {
+      await world.worker.deactivate();
+    }
+  });
+
   test('gives a remote bot an id that no other bot has', () => {
     const long = 'b'.repeat(120);
     const taken = ['bot-1', 'bot-1~1', long, `${long}~1`, `${'b'.repeat(118)}~1`];
@@ -1327,6 +1362,15 @@ describe('Paired machines: views', () => {
     snapshot.bots = { 'r-comet': snapshot.bots['r-comet'] };
     snapshot.botOrder = ['r-comet'];
     assert.equal(toyXpTarget(snapshot, 'r-comet'), null, 'no bot here, so nobody to ask for');
+  });
+
+  test('a stored frame keeps an unknown status', async () => {
+    const buffer = new TimelineBuffer();
+    buffer.recordKeyframe(await uiSnapshot(), VIEW.displayTimestampMs);
+    const stored = JSON.parse(JSON.stringify(buffer.serialize()));
+    const [frame] = TimelineBuffer.hydrate(stored, VIEW.displayTimestampMs + 1000).keyframes;
+    assert.equal(frame.snapshot.bots['r-fern'].status.kind, 'Unknown');
+    assert.equal(frame.snapshot.bots['l-beacon'].status.kind, 'Idle');
   });
 
   test('the setting is on by default and both pages use it the same way', () => {
