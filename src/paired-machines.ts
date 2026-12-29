@@ -31,24 +31,47 @@ export type PairedMachine = {
 
 const MAX_PAIRED_MACHINES = 8;
 const MAX_PAIRED_BOTS = 64;
-/** Appearance settings take ids of up to 128 characters, and an id clash adds a short suffix. */
+/** Appearance settings take ids of up to 128 characters. */
 const MAX_BOT_ID_CHARS = 120;
 const MAX_MACHINE_NAME_CHARS = 60;
 const MAX_TAG_COLUMNS = 6;
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+/**
+ * Characters that show as nothing. Bidi controls can reorder the text around a name, and zero-width
+ * ones can leave it blank. Joiners and variation selectors may stay where they are part of an emoji.
+ */
+const INVISIBLE_CHAR_RE =
+  /(?<!\p{Extended_Pictographic}[\ufe0f\u{1f3fb}-\u{1f3ff}]?)\u200d|\u200d(?!\p{Extended_Pictographic})|(?<!\p{Emoji})[\ufe00-\ufe0f]|(?![\u200d\ufe00-\ufe0f])\p{Default_Ignorable_Code_Point}/gu;
+
+function stripInvisible(text: string): string {
+  return text.replace(INVISIBLE_CHAR_RE, '');
+}
+
+function cleanText(raw: unknown, maxChars: number): string {
+  return typeof raw === 'string' ? sanitizeOptionText(stripInvisible(raw), maxChars) : '';
+}
 
 function readPairedBot(raw: unknown): PairedBot | null {
   const bot = asObj(raw);
   const id = bot ? asStr(bot.id) : null;
-  if (!bot || !id || !isSafeKey(id)) return null;
-  if (id.length > MAX_BOT_ID_CHARS || CONTROL_CHAR_RE.test(id)) return null;
+  if (!bot || !id || !isSafeKey(id) || id.length > MAX_BOT_ID_CHARS) return null;
+  if (CONTROL_CHAR_RE.test(id) || stripInvisible(id) !== id) return null;
   return {
     id,
-    name: sanitizeOptionText(bot.name, 80) || id,
-    agent: sanitizeOptionText(bot.agent, 40),
-    specialty: sanitizeOptionText(bot.specialty, 200),
+    name: cleanText(bot.name, 80) || id,
+    agent: cleanText(bot.agent, 40),
+    specialty: cleanText(bot.specialty, 200),
     paused: asBool(bot.paused),
   };
+}
+
+/**
+ * Computers paired both ways are listed as a server and as a client. The two lists can differ for a
+ * while after a change, so most of the bots have to match, not all.
+ */
+function isSameComputer(server: PairedMachine, clientBots: ReadonlyArray<PairedBot>): boolean {
+  const shared = clientBots.filter((bot) => server.bots.some((other) => other.id === bot.id));
+  return shared.length * 2 > clientBots.length;
 }
 
 /**
@@ -66,49 +89,56 @@ export function readPairedMachines(
   if (!res) return [...previous];
 
   const machines = new Map<string, PairedMachine>();
-  const seenBotIds = new Set<string>();
-  const place = (ref: string, name: string, reachable: boolean, bot: PairedBot | null): void => {
-    // Computers paired both ways are listed as a server and as a client: show their bots once.
-    if (!bot || seenBotIds.has(bot.id) || seenBotIds.size >= MAX_PAIRED_BOTS) return;
+  const place = (ref: string, name: string, reachable: boolean, bot: PairedBot): void => {
     let machine = machines.get(ref);
     if (!machine) {
       if (machines.size >= MAX_PAIRED_MACHINES) return;
       machine = { ref, index: -1, name, reachable, bots: [] };
       machines.set(ref, machine);
     }
-    seenBotIds.add(bot.id);
-    machine.bots.push(bot);
+    if (machine.bots.length >= MAX_PAIRED_BOTS) return;
+    // Two computers can have bots with the same id. Within one, the first counts.
+    if (!machine.bots.some((other) => other.id === bot.id)) machine.bots.push(bot);
   };
 
   for (const raw of asArray(res.bots)) {
     const server = asObj(asObj(raw)?.server);
-    const name = sanitizeOptionText(server?.name, MAX_MACHINE_NAME_CHARS);
+    const name = cleanText(server?.name, MAX_MACHINE_NAME_CHARS);
     const address = asStr(server?.on) || name;
-    if (address) place(`server:${address}`, name, true, readPairedBot(raw));
+    const bot = address ? readPairedBot(raw) : null;
+    if (bot) place(`server:${address}`, name, true, bot);
   }
 
   const silentNames = new Set(
-    asArray(res.unreachable).map((raw) =>
-      sanitizeOptionText(asObj(raw)?.name, MAX_MACHINE_NAME_CHARS)
-    )
+    asArray(res.unreachable).map((raw) => cleanText(asObj(raw)?.name, MAX_MACHINE_NAME_CHARS))
   );
+  // Without a name there is no telling which server did not answer.
+  silentNames.delete('');
   for (const old of previous) {
     if (machines.has(old.ref) || !old.ref.startsWith('server:')) continue;
     if (!silentNames.has(old.name)) continue;
     for (const bot of old.bots) place(old.ref, old.name, false, bot);
   }
 
+  const servers = [...machines.values()];
   for (const raw of asArray(res.clients)) {
     const client = asObj(raw);
-    const name = sanitizeOptionText(client?.name, MAX_MACHINE_NAME_CHARS);
+    const name = cleanText(client?.name, MAX_MACHINE_NAME_CHARS);
     const address = asStr(client?.onClient) || name;
-    if (!address) continue;
-    for (const bot of asArray(client?.bots)) {
-      place(`client:${address}`, name, true, readPairedBot(bot));
-    }
+    const bots = asArray(client?.bots)
+      .slice(0, MAX_PAIRED_BOTS)
+      .map(readPairedBot)
+      .filter((bot): bot is PairedBot => bot !== null);
+    if (!address || servers.some((server) => isSameComputer(server, bots))) continue;
+    for (const bot of bots) place(`client:${address}`, name, true, bot);
   }
 
+  // Over the limit, every computer gets the same share, so one with many bots cannot push out the rest.
   const list = [...machines.values()];
+  let share = MAX_PAIRED_BOTS;
+  while (list.reduce((sum, m) => sum + Math.min(m.bots.length, share), 0) > MAX_PAIRED_BOTS) share--;
+  for (const machine of list) machine.bots = machine.bots.slice(0, share);
+
   for (const machine of list) {
     machine.index = previous.find((old) => old.ref === machine.ref)?.index ?? -1;
   }
@@ -159,6 +189,16 @@ export function machineTag(name: string): string {
   );
 }
 
+/** Returns the id itself, or a changed one if another bot has it already. */
+function freeBotId(bots: Readonly<Record<string, BotState>>, id: string, machineNumber: number): string {
+  let free = id;
+  for (let n = machineNumber; Object.hasOwn(bots, free); n++) {
+    const suffix = `~${n}`;
+    free = id.slice(0, MAX_BOT_ID_CHARS - suffix.length) + suffix;
+  }
+  return free;
+}
+
 /**
  * Adds the bots of paired computers after this computer's own. Orca does not report what they are
  * doing, so their status is unknown. Returns the same snapshot when there is nothing to add.
@@ -187,8 +227,8 @@ export function withPairedMachines(
     );
 
     for (const bot of machineBots) {
-      // A computer set up from a copy of this one can have bots with the same ids.
-      const id = Object.hasOwn(bots, bot.id) ? `${bot.id}~${index + 1}` : bot.id;
+      // A computer set up from a copy of another one can have bots with the same ids.
+      const id = freeBotId(bots, bot.id, index + 1);
       const state: BotState = {
         id,
         name: bot.name,

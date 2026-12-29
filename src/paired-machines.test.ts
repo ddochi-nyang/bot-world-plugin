@@ -437,12 +437,64 @@ describe('Paired machines: reading `bot list`', () => {
     assert.deepEqual(readPairedMachines({ bots: [], unreachable: [{ name: 'Studio Mini' }] }), []);
   });
 
+  test('a machine without a name is never taken for an unreachable one', () => {
+    const nameless = { id: 'r-x', name: 'X', server: { on: 'private-7' } };
+    const before = readPairedMachines({ bots: [nameless, ...STUDIO_BOTS] });
+    assert.deepEqual(before.map((m) => m.name), ['', 'Studio Mini']);
+    assert.deepEqual(readPairedMachines({ unreachable: [{}, null, { name: ' ' }] }, before), []);
+    const offline = readPairedMachines({ unreachable: [{}, { name: 'Studio Mini' }] }, before);
+    assert.deepEqual(offline.map((m) => m.name), ['Studio Mini']);
+  });
+
   test('lists a machine paired both ways once', () => {
-    const machines = readPairedMachines({
-      bots: STUDIO_BOTS,
-      clients: [{ name: 'studio-mini.local', onClient: 'private-2', bots: STUDIO_BOTS }],
+    const names = (...bots: Array<{ id: string; name: string }>) =>
+      readPairedMachines({
+        bots: STUDIO_BOTS,
+        clients: [{ name: 'studio-mini.local', onClient: 'private-2', bots }],
+      }).map((m) => m.name);
+    const [atlas, comet] = STUDIO_BOTS;
+    const nova = { id: 'r-nova', name: 'Nova' };
+    assert.deepEqual(names(atlas, comet), ['Studio Mini']);
+    assert.deepEqual(names(atlas, comet, nova), ['Studio Mini'], 'one list is a little newer');
+    assert.deepEqual(names(atlas, nova), ['Studio Mini', 'studio-mini.local'], 'one equal id');
+  });
+
+  test('one machine neither hides the bots of another nor takes all the room', () => {
+    const rack = (name: string, count: number) =>
+      Array.from({ length: count }, (_, i) => ({ id: `r-${i}`, name: 'Bot', server: { name, on: name } }));
+    const sizes = (...lists: unknown[][]) =>
+      readPairedMachines({ bots: lists.flat() }).map((m) => m.bots.length);
+    assert.deepEqual(sizes(rack('Rack', 3), rack('Copy of Rack', 3)), [3, 3]);
+    assert.deepEqual(sizes(rack('Rack', 100)), [64]);
+    assert.deepEqual(sizes(rack('Rack', 100), rack('Lab', 3)), [61, 3]);
+    assert.deepEqual(sizes(rack('Rack', 100), rack('Lab', 3), rack('Den', 90)), [30, 3, 30]);
+  });
+
+  test('takes characters out of names that would hide or reorder them', () => {
+    const emoji = '\u{1f469}\u{1f3fd}\u200d\u{1f4bb}\u{1f3f3}\ufe0f\u200d\u{1f308}1\ufe0f\u20e3';
+    const [machine] = readPairedMachines({
+      bots: [
+        { id: 'a', name: '\u202eyrruF\u202c \u200b1', agent: 'co\u2066dex', specialty: 'Re\ufeffsearch' },
+        { id: 'b', name: `Dev ${emoji} a\u200db\ufe0f` },
+        { id: 'c', name: '\u200b\u3164 \ufe0f\u{e0041}' },
+        { id: 'c\u200b', name: 'Looks like the one before' },
+      ].map((bot) => ({ ...bot, server: { name: '\u200b\u202e', on: 'x' } })),
     });
-    assert.deepEqual(machines.map((m) => [m.name, m.bots.length]), [['Studio Mini', 2]]);
+    assert.deepEqual(
+      machine.bots.map((bot) => [bot.id, bot.name, bot.agent, bot.specialty]),
+      [
+        ['a', 'yrruF 1', 'codex', 'Research'],
+        ['b', `Dev ${emoji} ab`, '', ''],
+        ['c', 'c', '', ''],
+      ]
+    );
+    const empty = { bots: {}, botOrder: [] } as unknown as WorldSnapshot;
+    assert.deepEqual(machineOf(withPairedMachines(empty, [machine], false, 'en'), 'a'), {
+      index: 0,
+      name: 'Machine #1',
+      tag: '#1',
+      reachable: true,
+    });
   });
 
   test('survives malformed data and caps its size', () => {
@@ -903,6 +955,27 @@ describe('Paired machines: worker payload', () => {
       assert.ok(!/Studio|MacBook|Ada/.test(JSON.stringify(world.worker.posts)));
     } finally {
       await world.worker.deactivate();
+    }
+  });
+
+  test('gives a remote bot an id that no other bot has', () => {
+    const long = 'b'.repeat(120);
+    const taken = ['bot-1', 'bot-1~1', long, `${long}~1`, `${'b'.repeat(118)}~1`];
+    const local = {
+      bots: Object.fromEntries(taken.map((id) => [id, { id, name: `Local ${id}` }])),
+      botOrder: taken,
+    } as unknown as WorldSnapshot;
+    const machines = readPairedMachines({
+      bots: ['bot-1', long].map((id) => ({ id, name: 'Remote', server: STUDIO })),
+    });
+    const merged = withPairedMachines(local, machines, false, 'en');
+    assert.equal(merged.botOrder.length, taken.length + 2);
+    assert.equal(new Set(merged.botOrder).size, merged.botOrder.length, 'no id twice');
+    for (const id of taken) assert.equal(merged.bots[id].name, `Local ${id}`);
+    for (const id of merged.botOrder.slice(taken.length)) {
+      assert.equal(merged.bots[id].id, id);
+      assert.equal(machineOf(merged, id)?.name, 'Studio Mini');
+      assert.ok(id.length <= 120, 'still short enough for the appearance settings');
     }
   });
 
