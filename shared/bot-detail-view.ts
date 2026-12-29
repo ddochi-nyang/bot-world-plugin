@@ -332,6 +332,84 @@ export function renderBotDetail(
 
   container.appendChild(el('div', { className: 'bw-detail-header' }, ...headerChildren));
 
+  const charGrid = el('div', { className: 'bw-char-grid' });
+  for (const cid of POOL_CHARACTER_IDS) {
+    const spec = getCharacterSpec(cid, locale);
+    const isActive = !validatedCustomAvatar && cid === activeCharId;
+    charGrid.appendChild(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: isActive ? 'bw-char-btn bw-char-btn-active' : 'bw-char-btn',
+          ariaPressed: String(isActive),
+          tooltip: s.tipSwitchCharacter(spec.displayName, spec.roleHint),
+          onClick: () => onSelectCharacter(bot.id, cid),
+        },
+        el('img', {
+          className: 'bw-char-thumb',
+          src: resolveCharacterSpritePath(cid),
+          alt: spec.displayName,
+        }),
+        el('span', { className: 'bw-char-label' }, spec.shortName)
+      )
+    );
+  }
+  const charHeaderRow = el(
+    'div',
+    { className: 'bw-section-title-row' },
+    el('div', { className: 'bw-section-title' }, s.sectionSwitchCharacter),
+    validatedCustomAvatar && onResetCustomAvatar
+      ? el(
+          'button',
+          {
+            type: 'button',
+            className: 'bw-btn bw-btn-ghost bw-btn-xs',
+            tooltip: s.detailCustomAvatarResetTip,
+            onClick: () => onResetCustomAvatar(bot.id),
+          },
+          s.detailCustomAvatarReset
+        )
+      : onOpenCreatorStudio
+        ? el(
+            'button',
+            {
+              type: 'button',
+              className: 'bw-btn bw-btn-ghost bw-btn-xs',
+              tooltip: s.tipStudio,
+              onClick: onOpenCreatorStudio,
+            },
+            s.studioButton
+          )
+        : null
+  );
+  const characterSection = el('section', { className: 'bw-section' }, charHeaderRow, charGrid);
+
+  if (machine) {
+    // The sections below are about tasks, levels and messages, which only this machine's bots have.
+    container.appendChild(
+      el(
+        'div',
+        { className: 'bw-detail-body' },
+        el(
+          'section',
+          { className: 'bw-section' },
+          el('div', { className: 'bw-section-title' }, s.sectionPairedMachine),
+          el(
+            'div',
+            { className: 'bw-card' },
+            el('div', { className: 'bw-card-text' }, s.pairedMachineNote),
+            machine.reachable
+              ? null
+              : el('div', { className: 'bw-card-sub' }, s.pairedMachineOfflineNote)
+          )
+        ),
+        characterSection
+      )
+    );
+    return;
+  }
+
   const body = el('div', { className: 'bw-detail-body' });
 
   // Top Priority 1: Needs You Action Card(s)
@@ -709,82 +787,6 @@ export function renderBotDetail(
   );
 
   // Section 2: Character switcher (10 pool skins)
-  const charGrid = el('div', { className: 'bw-char-grid' });
-  for (const cid of POOL_CHARACTER_IDS) {
-    const spec = getCharacterSpec(cid, locale);
-    const isActive = !validatedCustomAvatar && cid === activeCharId;
-    charGrid.appendChild(
-      el(
-        'button',
-        {
-          type: 'button',
-          className: isActive ? 'bw-char-btn bw-char-btn-active' : 'bw-char-btn',
-          ariaPressed: String(isActive),
-          tooltip: s.tipSwitchCharacter(spec.displayName, spec.roleHint),
-          onClick: () => onSelectCharacter(bot.id, cid),
-        },
-        el('img', {
-          className: 'bw-char-thumb',
-          src: resolveCharacterSpritePath(cid),
-          alt: spec.displayName,
-        }),
-        el('span', { className: 'bw-char-label' }, spec.shortName)
-      )
-    );
-  }
-  const charHeaderRow = el(
-    'div',
-    { className: 'bw-section-title-row' },
-    el('div', { className: 'bw-section-title' }, s.sectionSwitchCharacter),
-    validatedCustomAvatar && onResetCustomAvatar
-      ? el(
-          'button',
-          {
-            type: 'button',
-            className: 'bw-btn bw-btn-ghost bw-btn-xs',
-            tooltip: s.detailCustomAvatarResetTip,
-            onClick: () => onResetCustomAvatar(bot.id),
-          },
-          s.detailCustomAvatarReset
-        )
-      : onOpenCreatorStudio
-        ? el(
-            'button',
-            {
-              type: 'button',
-              className: 'bw-btn bw-btn-ghost bw-btn-xs',
-              tooltip: s.tipStudio,
-              onClick: onOpenCreatorStudio,
-            },
-            s.studioButton
-          )
-        : null
-  );
-  const characterSection = el('section', { className: 'bw-section' }, charHeaderRow, charGrid);
-  if (machine) {
-    // Every other section is about tasks, levels and messages, which only this machine's bots have.
-    container.appendChild(
-      el(
-        'div',
-        { className: 'bw-detail-body' },
-        el(
-          'section',
-          { className: 'bw-section' },
-          el('div', { className: 'bw-section-title' }, s.sectionPairedMachine),
-          el(
-            'div',
-            { className: 'bw-card' },
-            el('div', { className: 'bw-card-text' }, s.pairedMachineNote),
-            machine.reachable
-              ? null
-              : el('div', { className: 'bw-card-sub' }, s.pairedMachineOfflineNote)
-          )
-        ),
-        characterSection
-      )
-    );
-    return;
-  }
   body.appendChild(characterSection);
 
   // Section 3: Recent Requests / Replies

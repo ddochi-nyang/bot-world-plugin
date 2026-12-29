@@ -79,6 +79,7 @@ import {
   isFilterActive,
   localSnapshot,
   orderedSnapshotBotIds,
+  toyXpTarget,
 } from '../shared/filter.ts';
 import {
   GitTheaterEngine,
@@ -1391,7 +1392,7 @@ function handleDropPetToy(kind: PetToyKind): void {
   petRenderer.engine.dropToy(kind);
   soundscape.playCue('handoff', { suppressed: false });
   const snap = state.payload.snapshot;
-  const targetId = resolveSelectedBotId(snap) ?? snap.botOrder[0] ?? null;
+  const targetId = toyXpTarget(snap, resolveSelectedBotId(snap));
   if (targetId) {
     void awardBotRpgXp(targetId, 'toy').catch(() => {});
   }
@@ -1428,7 +1429,7 @@ function seedOrCelebrateRpgLevels(
 }
 
 async function awardBotRpgXp(botId: string, action: RpgXpAction): Promise<void> {
-  if (!isSafeKey(botId)) return;
+  if (!isSafeKey(botId) || state.payload.snapshot.bots[botId]?.machine) return;
   const locale = currentLocale();
   if (isDemoMode() && demoSession) {
     const res = demoSession.awardRpgXp(botId, action);
@@ -2523,7 +2524,7 @@ function toggleFollowCam(): void {
 function syncChromeLocale(locale: UiLocale): void {
   const s = tStrings(locale);
   const snap = currentDisplayedSnapshot();
-  const botCount = Object.keys(snap.bots).length;
+  const botCount = Object.keys(localSnapshot(snap).bots).length;
   syncToolbarChrome(toolbarChrome, {
     mode: 'editor',
     locale,
@@ -2586,7 +2587,7 @@ function renderToolbarOnly(
   locale: UiLocale
 ): void {
   const s = tStrings(locale);
-  const botCount = Object.keys(snap.bots).length;
+  const botCount = Object.keys(localSnapshot(snap).bots).length;
   syncToolbarChrome(toolbarChrome, {
     mode: 'editor',
     locale,
@@ -2740,14 +2741,8 @@ function renderStageFrame(
   }
 
   const liveActiveSnap = state.payload.snapshot;
-  // Messages only go to this machine's bots. Without this the bar would keep its last target while
-  // a bot on a paired machine is selected.
-  quickSendBar.root.classList.toggle(
-    'bw-bar-empty',
-    Boolean(selectedId && liveActiveSnap.bots[selectedId]?.machine)
-  );
   quickSendBar.update({
-    snapshot: localSnapshot(liveActiveSnap),
+    snapshot: liveActiveSnap,
     selectedBotId: selectedId,
     redactMode,
     allowQuickSend: Boolean(state.payload.allowQuickSend),

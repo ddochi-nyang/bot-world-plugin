@@ -6,6 +6,7 @@ import {
   isWorkerActive,
   isWorkerVisibleOnStage,
 } from '../src/types.ts';
+import { localSnapshot } from './filter.ts';
 
 export type NetworkNodeRef =
   | { kind: 'bot'; botId: string }
@@ -29,7 +30,7 @@ const DEFAULT_WINDOW_HOURS = 24;
 function resolveBotIdByName(snapshot: WorldSnapshot, name: string | null | undefined): string | null {
   if (!name) return null;
   for (const [id, bot] of Object.entries(snapshot.bots)) {
-    if (isSafeKey(id) && !bot.machine && bot.name === name) return id;
+    if (isSafeKey(id) && bot.name === name) return id;
   }
   return null;
 }
@@ -64,9 +65,10 @@ function resolveActorToNode(
 
 export function buildCollabNetwork(
   events: readonly WorldEventRecord[],
-  snapshot: WorldSnapshot,
+  shownSnapshot: WorldSnapshot,
   opts?: { nowMs?: number; windowHours?: number }
 ): CollabEdge[] {
+  const snapshot = localSnapshot(shownSnapshot);
   const windowHours = opts?.windowHours ?? DEFAULT_WINDOW_HOURS;
   const nowMs =
     typeof opts?.nowMs === 'number' && Number.isFinite(opts.nowMs) && opts.nowMs > 0

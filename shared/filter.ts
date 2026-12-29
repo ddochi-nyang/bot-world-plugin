@@ -77,6 +77,13 @@ export function localSnapshot(snapshot: WorldSnapshot): WorldSnapshot {
   };
 }
 
+/** The bot that gets XP for a toy: the selected one, or else the first. */
+export function toyXpTarget(snapshot: WorldSnapshot, selectedBotId: string | null): string | null {
+  const { bots, botOrder } = localSnapshot(snapshot);
+  if (selectedBotId && Object.hasOwn(bots, selectedBotId)) return selectedBotId;
+  return botOrder[0] ?? null;
+}
+
 export function botHasActiveWorker(bot: BotState, snapshot: WorldSnapshot): boolean {
   if (bot.machine) return false;
   if (bot.activeWorkerCount > 0) return true;

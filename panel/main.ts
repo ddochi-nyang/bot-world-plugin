@@ -77,6 +77,7 @@ import {
   isFilterActive,
   localSnapshot,
   orderedSnapshotBotIds,
+  toyXpTarget,
 } from '../shared/filter.ts';
 import {
   GitTheaterEngine,
@@ -1261,7 +1262,7 @@ function handleDropPetToy(kind: PetToyKind): void {
   petRenderer.engine.dropToy(kind);
   soundscape.playCue('handoff', { suppressed: false });
   const snap = state.payload.snapshot;
-  const targetId = state.selectedBotId ?? snap.botOrder[0] ?? null;
+  const targetId = toyXpTarget(snap, state.selectedBotId);
   if (targetId) {
     void awardBotRpgXp(targetId, 'toy').catch(() => {});
   }
@@ -1298,7 +1299,7 @@ function seedOrCelebrateRpgLevels(
 }
 
 async function awardBotRpgXp(botId: string, action: RpgXpAction): Promise<void> {
-  if (!isSafeKey(botId)) return;
+  if (!isSafeKey(botId) || state.payload.snapshot.bots[botId]?.machine) return;
   const locale = currentLocale();
   if (isDemoMode() && demoSession) {
     const res = demoSession.awardRpgXp(botId, action);
@@ -2347,7 +2348,7 @@ function toggleFollowCam(): void {
 function syncChromeLocale(locale: UiLocale): void {
   const s = tStrings(locale);
   const snap = currentDisplayedSnapshot();
-  const botCount = Object.keys(snap.bots).length;
+  const botCount = Object.keys(localSnapshot(snap).bots).length;
   syncToolbarChrome(toolbarChrome, {
     mode: 'panel',
     locale,
@@ -2651,14 +2652,8 @@ function renderUi(): void {
     });
   }
 
-  // Messages only go to this machine's bots. Without this the bar would keep its last target while
-  // a bot on a paired machine is selected.
-  quickSendBar.root.classList.toggle(
-    'bw-bar-empty',
-    Boolean(state.selectedBotId && state.payload.snapshot.bots[state.selectedBotId]?.machine)
-  );
   quickSendBar.update({
-    snapshot: localSnapshot(state.payload.snapshot),
+    snapshot: state.payload.snapshot,
     selectedBotId: state.selectedBotId,
     redactMode,
     allowQuickSend: Boolean(state.payload.allowQuickSend),

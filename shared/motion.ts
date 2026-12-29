@@ -15,6 +15,7 @@ import {
   isWorkerVisibleOnStage,
 } from '../src/types.ts';
 import { type ThemeConfig, deskPosition } from './assets-catalog.ts';
+import { localSnapshot } from './filter.ts';
 import { tStrings } from './i18n.ts';
 
 export const MAX_CONCURRENT_WALKERS = 8;
@@ -1980,6 +1981,20 @@ export class ReplayController {
     };
   }
 
+  /** Stored keyframes only have this computer's bots, so the live snapshot stands in without others. */
+  private frameAt(
+    keyframes: readonly Keyframe[],
+    timestampMs: number,
+    liveSnapshot: WorldSnapshot
+  ): WorldSnapshot {
+    return (
+      this.snapshotAt(keyframes, timestampMs) ?? {
+        ...localSnapshot(liveSnapshot),
+        capturedAt: timestampMs,
+      }
+    );
+  }
+
   setLocale(locale: UiLocale): void {
     this.motion.setLocale(locale);
   }
@@ -1995,11 +2010,7 @@ export class ReplayController {
       this.motion.setLocale(locale);
     }
     if (!this.isReplay) return;
-    this.snapshot =
-      this.snapshotAt(keyframes, this.cursorMs) ?? {
-        ...liveSnapshot,
-        capturedAt: this.cursorMs,
-      };
+    this.snapshot = this.frameAt(keyframes, this.cursorMs, liveSnapshot);
     this.motion.syncLayout(this.snapshot, theme, customDeskPositions);
   }
 
@@ -2019,7 +2030,7 @@ export class ReplayController {
     if (!bounds) {
       this.isReplay = true;
       this.cursorMs = liveSnapshot.capturedAt;
-      this.snapshot = liveSnapshot;
+      this.snapshot = localSnapshot(liveSnapshot);
       this.motion.clearTransients();
       this.motion.syncLayout(this.snapshot, theme, customDeskPositions);
       return;
@@ -2029,7 +2040,7 @@ export class ReplayController {
     const clamped = Math.max(minTs, Math.min(maxTs, targetMs));
     this.isReplay = true;
     this.cursorMs = clamped;
-    this.snapshot = this.snapshotAt(keyframes, clamped) ?? { ...liveSnapshot, capturedAt: clamped };
+    this.snapshot = this.frameAt(keyframes, clamped, liveSnapshot);
     this.motion.clearTransients();
     this.motion.syncLayout(this.snapshot, theme, customDeskPositions);
 
@@ -2140,7 +2151,7 @@ export class ReplayController {
     const nextCursor = Math.min(maxTs, prevCursor + advanceMs);
     this.cursorMs = nextCursor;
 
-    this.snapshot = this.snapshotAt(keyframes, nextCursor) ?? { ...liveSnapshot, capturedAt: nextCursor };
+    this.snapshot = this.frameAt(keyframes, nextCursor, liveSnapshot);
     const crossed = events
       .filter((r) => r.timestampMs > prevCursor && r.timestampMs <= nextCursor)
       .sort((a, b) => a.timestampMs - b.timestampMs)
@@ -2172,7 +2183,7 @@ export class ReplayController {
     if (!bounds) {
       this.isReplay = true;
       this.cursorMs = liveSnapshot.capturedAt;
-      this.snapshot = liveSnapshot;
+      this.snapshot = localSnapshot(liveSnapshot);
       this.motion.syncLayout(this.snapshot, theme, customDeskPositions);
       return;
     }
@@ -2186,8 +2197,7 @@ export class ReplayController {
     const prevCursor = Math.max(minTs, Math.min(maxTs, this.cursorMs));
     const nextCursor = Math.max(prevCursor, clampedTarget);
     this.cursorMs = nextCursor;
-    this.snapshot =
-      this.snapshotAt(keyframes, nextCursor) ?? { ...liveSnapshot, capturedAt: nextCursor };
+    this.snapshot = this.frameAt(keyframes, nextCursor, liveSnapshot);
 
     const crossed = events
       .filter((r) => r.timestampMs > prevCursor && r.timestampMs <= nextCursor)

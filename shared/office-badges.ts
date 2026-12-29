@@ -88,7 +88,8 @@ export function computeOfficeBadges(
 
   const stats = new Map<string, BotBadgeAccum>();
   const ensureBot = (botId: string, nameHint?: string | null): BotBadgeAccum | null => {
-    if (!isSafeKey(botId)) return null;
+    // What is counted here happened on this computer, so it is never about a bot on a paired one.
+    if (!isSafeKey(botId) || snapshot.bots[botId]?.machine) return null;
     let acc = stats.get(botId);
     if (!acc) {
       const snapName = Object.hasOwn(snapshot.bots, botId) ? snapshot.bots[botId].name : null;

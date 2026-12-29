@@ -5,12 +5,21 @@ import { getThemeConfig } from '../shared/assets-catalog.ts';
 import { renderBotDetail, renderBotQuickPills } from '../shared/bot-detail-view.ts';
 import { buildCollabNetwork } from '../shared/collab-network.ts';
 import { renderCreatorStudioModal } from '../shared/creator-studio.ts';
-import { type StatusFilterPreset, filterBotIds, localSnapshot } from '../shared/filter.ts';
+import {
+  type StatusFilterPreset,
+  filterBotIds,
+  localSnapshot,
+  orderedSnapshotBotIds,
+  toyXpTarget,
+} from '../shared/filter.ts';
 import { UI_STRINGS } from '../shared/i18n.ts';
 import { MACHINE_BADGE_COLORS, OFFLINE_MACHINE_BADGE_COLOR } from '../shared/machine-badge.ts';
-import { MotionDirector, StageLayout } from '../shared/motion.ts';
+import { MotionDirector, ReplayController, StageLayout } from '../shared/motion.ts';
+import { computeOfficeBadges } from '../shared/office-badges.ts';
 import { OwnerAvatarController } from '../shared/owner-avatar.ts';
 import { PetTerrariumRenderer } from '../shared/pet-terrarium.ts';
+import { buildPhotoCardMetadata } from '../shared/photo-card.ts';
+import { QuickSendBar } from '../shared/quick-send.ts';
 import { StageRenderer } from '../shared/stage-renderer.ts';
 import {
   type CliEnvelope,
@@ -23,7 +32,14 @@ import {
 } from './orca-cli.ts';
 import { machineTag, readPairedMachines, withPairedMachines } from './paired-machines.ts';
 import { PollerSession } from './poller.ts';
-import type { BotState, UiLocale, WorkerState, WorldSnapshot } from './types.ts';
+import type {
+  BotState,
+  UiLocale,
+  WorkerState,
+  WorldEvent,
+  WorldEventRecord,
+  WorldSnapshot,
+} from './types.ts';
 import { BotWorldWorkerController, prepareSnapshotForUi } from './worker.ts';
 
 // Every name and id below is made up. `private-…` stands for ids that must stay in the worker.
@@ -239,7 +255,10 @@ class FakeNode {
   tagName: string;
   style: Record<string, string> = {};
   attrs = new Map<string, string>();
+  value = '';
+  inert = false;
   onClick: (() => void) | null = null;
+  onKeyDown: ((event: Record<string, unknown>) => void) | null = null;
   private text: string;
   constructor(tagName: string, text = '') {
     this.tagName = tagName;
@@ -251,6 +270,10 @@ class FakeNode {
   get textContent(): string {
     return this.text + this.children.map((child) => child.textContent).join('');
   }
+  set textContent(text: string) {
+    this.text = text;
+    this.children = [];
+  }
   appendChild(child: FakeNode): FakeNode {
     this.children.push(child);
     return child;
@@ -261,8 +284,12 @@ class FakeNode {
   setAttribute(name: string, value: string): void {
     this.attrs.set(name, value);
   }
+  removeAttribute(name: string): void {
+    this.attrs.delete(name);
+  }
   addEventListener(name: string, fn: () => void): void {
     if (name === 'click') this.onClick = fn;
+    if (name === 'keydown') this.onKeyDown = fn;
   }
   all(className: string): FakeNode[] {
     return this.children.flatMap((child) => [
@@ -1158,6 +1185,90 @@ describe('Paired machines: views', () => {
     assert.deepEqual(filter('all', 'check the links'), ['l-atlas']);
   });
 
+  test('counts, links and badges are about the bots on this machine', async () => {
+    const snapshot = await uiSnapshot();
+    const now = VIEW.displayTimestampMs;
+    const actor = (botId: string, botName: string) => ({ kind: 'Bot', botId, botName }) as const;
+    const [fern, comet, beacon] = [
+      actor('r-fern', 'Fern'),
+      actor('r-comet', 'Comet'),
+      actor('l-beacon', 'Beacon'),
+    ];
+    // A bot that moved to another machine can still be in the last 24 hours of events
+    const happened: WorldEvent[] = [
+      { kind: 'Handoff', messageId: 'm1', from: fern, to: comet, subject: '' },
+      { kind: 'Handoff', messageId: 'm2', from: fern, to: beacon, subject: '' },
+      { kind: 'Handoff', messageId: 'm3', from: fern, to: beacon, subject: '' },
+      {
+        kind: 'AutomationRun',
+        automationId: 'a1',
+        automationName: 'Nightly',
+        botId: 'r-fern',
+        botName: 'Fern',
+        success: true,
+        noReply: false,
+        error: null,
+      },
+    ];
+    const events: WorldEventRecord[] = happened.map((event) => ({
+      timestampMs: now - 1000,
+      summary: '',
+      redactedSummary: '',
+      event,
+    }));
+    snapshot.workers = {
+      d1: { ...workerOf('d1', 'Comet', 'Moved along'), parentBotId: 'r-comet' },
+      d2: { ...workerOf('d2', 'Beacon', 'Check the links'), parentBotId: 'l-beacon' },
+    };
+    assert.deepEqual(
+      buildCollabNetwork(events, snapshot, { nowMs: now }).map((edge) => edge.id),
+      ['bot_worker:l-beacon::d2']
+    );
+
+    const badges = computeOfficeBadges(events, snapshot, { nowMs: now });
+    assert.deepEqual(Object.keys(badges.badgesByBot), ['l-beacon']);
+    assert.ok(badges.awards.every((award) => award.botId === 'l-beacon'));
+    assert.notEqual(badges.mvpBotId, 'r-fern');
+
+    const photo = buildPhotoCardMetadata({
+      snapshot,
+      events,
+      themeId: VIEW.themeId,
+      redactMode: false,
+      locale: 'en',
+      timestampMs: now,
+    });
+    assert.deepEqual([photo.bots, photo.working], [2, 1]);
+  });
+
+  test('a replay without keyframes shows this machine only, like the stored ones', async () => {
+    const live = await uiSnapshot();
+    const theme = getThemeConfig(VIEW.themeId);
+    const event: WorldEvent = { kind: 'BotIdle', botId: 'l-atlas', botName: 'Atlas' };
+    const events = [1, 2, 3].map((n) => ({
+      timestampMs: live.capturedAt - 1000 * n,
+      summary: '',
+      redactedSummary: '',
+      event,
+    }));
+    for (const log of [[], events.reverse()]) {
+      const replay = new ReplayController();
+      const shown = () => orderedSnapshotBotIds(replay.snapshot);
+      replay.advanceToTimestamp(live.capturedAt, 0.1, [], log, live, theme);
+      assert.deepEqual(shown(), ['l-atlas', 'l-beacon'], 'timelapse, first frame');
+      replay.advanceToTimestamp(live.capturedAt, 0.1, [], log, live, theme);
+      assert.deepEqual(shown(), ['l-atlas', 'l-beacon'], 'timelapse');
+      replay.resyncSnapshot([], live, theme);
+      assert.deepEqual(shown(), ['l-atlas', 'l-beacon'], 'new data');
+      replay.seekFraction(0, [], log, live, theme);
+      assert.deepEqual(shown(), ['l-atlas', 'l-beacon'], 'seek');
+      replay.togglePlay([], log, live, theme);
+      replay.step(0.1, [], log, live, theme);
+      assert.deepEqual(shown(), ['l-atlas', 'l-beacon'], 'play');
+    }
+    assert.equal(live.botOrder.length, 5, 'the live snapshot is not changed');
+  });
+
   test('the owner can only greet bots on this machine', async () => {
     const snapshot = await uiSnapshot();
     const owner = new OwnerAvatarController();
@@ -1166,6 +1277,56 @@ describe('Paired machines: views', () => {
       owner.findNearbyBot(snapshot, new Map(ids.map((id) => [id, [owner.x, owner.y] as const])));
     assert.equal(nearest('r-atlas'), null);
     assert.equal(nearest('l-beacon', 'r-atlas')?.botId, 'l-beacon');
+  });
+
+  test('the send bar does nothing while a remote bot is selected', async () => {
+    const snapshot = await uiSnapshot();
+    withFakeBrowser(() => {
+      const sent: string[][] = [];
+      const bar = new QuickSendBar({ onSend: (botId, message) => sent.push([botId, message]) });
+      const root = bar.root as unknown as FakeNode;
+      const input = bar.input as unknown as FakeNode;
+      const select = (selectedBotId: string | null) => {
+        bar.update({
+          snapshot,
+          selectedBotId,
+          redactMode: false,
+          allowQuickSend: true,
+          demoMode: false,
+          locale: 'en',
+          sending: false,
+        });
+        return [root.inert, root.attrs.get('aria-hidden')];
+      };
+      const pressEnter = () => input.onKeyDown?.({ key: 'Enter', preventDefault() {} });
+      const clickSend = () => root.all('bw-quicksend-btn')[0].onClick?.();
+      input.value = 'Hello';
+
+      assert.deepEqual(select('l-beacon'), [false, 'false']);
+      const targets = root.all('bw-quicksend-select')[0].children.map((option) => option.textContent);
+      assert.deepEqual(targets, ['Atlas', 'Beacon']);
+      pressEnter();
+      assert.deepEqual(sent.splice(0), [['l-beacon', 'Hello']]);
+
+      assert.deepEqual(select('r-atlas'), [true, 'true']);
+      pressEnter();
+      clickSend();
+      assert.deepEqual(sent, [], 'nothing goes to the last target either');
+
+      assert.deepEqual(select('l-atlas'), [false, 'false']);
+      clickSend();
+      assert.deepEqual(sent, [['l-atlas', 'Hello']]);
+    });
+  });
+
+  test('a toy gives XP to a bot on this machine', async () => {
+    const snapshot = await uiSnapshot();
+    assert.equal(toyXpTarget(snapshot, 'l-beacon'), 'l-beacon');
+    assert.equal(toyXpTarget(snapshot, 'r-comet'), 'l-atlas');
+    assert.equal(toyXpTarget(snapshot, null), 'l-atlas');
+    snapshot.bots = { 'r-comet': snapshot.bots['r-comet'] };
+    snapshot.botOrder = ['r-comet'];
+    assert.equal(toyXpTarget(snapshot, 'r-comet'), null, 'no bot here, so nobody to ask for');
   });
 
   test('the setting is on by default and both pages use it the same way', () => {
@@ -1177,10 +1338,14 @@ describe('Paired machines: views', () => {
     assert.equal(setting?.default, true);
     for (const page of ['panel/main.ts', 'editor/main.ts']) {
       const source = fs.readFileSync(path.resolve(page), 'utf8');
-      // Events, reports and the send bar are about this machine's bots
+      // Events, reports, the count in the toolbar and XP are about this machine's bots
       assert.match(source, /diffSnapshots\(\s*localSnapshot\(/, page);
       assert.match(source, /buildOfficeReport\(state\.payload\.events, localSnapshot\(/, page);
-      assert.match(source, /quickSendBar\.update\(\{\s*snapshot: localSnapshot\(/, page);
+      const toolbars = source.match(/(?<=\n)  const botCount = .*;\n  syncToolbarChrome\(/g) ?? [];
+      assert.ok(toolbars.length > 0, page);
+      for (const toolbar of toolbars) assert.match(toolbar, /localSnapshot\(snap\)/, page);
+      assert.match(source, /const targetId = toyXpTarget\(/, page);
+      assert.match(source, /function awardBotRpgXp\(.*\n  if \(.*\.machine\) return;/, page);
     }
   });
 });
