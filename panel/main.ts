@@ -3266,7 +3266,8 @@ async function toggleRedact(): Promise<void> {
 }
 
 async function toggleLanguage(): Promise<void> {
-  const nextLanguage: LanguageSetting = currentLocale() === 'ko' ? 'en' : 'ko';
+  const cur = currentLocale();
+  const nextLanguage: LanguageSetting = cur === 'en' ? 'ko' : cur === 'ko' ? 'zh' : 'en';
   if (isDemoMode()) {
     demoLanguageSetting = nextLanguage;
     syncDemoTick(false);

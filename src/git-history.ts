@@ -391,6 +391,7 @@ function deterministicCharacterForAuthor(authorKey: string): CharacterId {
 }
 
 function formatRedactedAuthorName(index1Based: number, locale: UiLocale): string {
+  if (locale === 'zh') return `作者 #${index1Based}`;
   return locale === 'ko' ? `작성자 #${index1Based}` : `Author #${index1Based}`;
 }
 
@@ -405,7 +406,7 @@ export function parseGitLogOutput(
     locale?: UiLocale;
   }
 ): GitTheaterReel {
-  const locale: UiLocale = opts.locale === 'ko' ? 'ko' : 'en';
+  const locale: UiLocale = opts.locale === 'zh' ? 'zh' : opts.locale === 'ko' ? 'ko' : 'en';
   const nowMs =
     typeof opts.nowMs === 'number' && Number.isFinite(opts.nowMs) && opts.nowMs > 0
       ? Math.trunc(opts.nowMs)
@@ -568,8 +569,8 @@ export function redactGitRepoSummaries(
 ): GitRepoSummary[] {
   return repos.map((repo, idx) => ({
     repoId: repo.repoId,
-    repoLabel: locale === 'ko' ? `저장소 #${idx + 1}` : `Repo #${idx + 1}`,
-    branch: locale === 'ko' ? '브랜치' : 'branch',
+    repoLabel: locale === 'zh' ? `仓库 #${idx + 1}` : locale === 'ko' ? `저장소 #${idx + 1}` : `Repo #${idx + 1}`,
+    branch: locale === 'zh' ? '分支' : locale === 'ko' ? '브랜치' : 'branch',
     ...(repo.isDemo ? { isDemo: true } : {}),
   }));
 }
@@ -595,7 +596,7 @@ export function redactGitTheaterReel(
     const existing = areaAliasMap.get(area);
     if (existing) return existing;
     const idx = areaAliasMap.size + 1;
-    const alias = locale === 'ko' ? `모듈-${idx}` : `module-${idx}`;
+    const alias = locale === 'zh' ? `模块-${idx}` : locale === 'ko' ? `모듈-${idx}` : `module-${idx}`;
     areaAliasMap.set(area, alias);
     return alias;
   };
@@ -607,7 +608,7 @@ export function redactGitTheaterReel(
       authorAlias = formatRedactedAuthorName(nextAuthorNum++, locale);
       authorAliasByKey.set(c.authorKey, authorAlias);
     }
-    const commitLabel = locale === 'ko' ? '커밋' : 'Commit';
+    const commitLabel = locale === 'zh' ? '提交' : locale === 'ko' ? '커밋' : 'Commit';
     return {
       ...c,
       shortHash: `#${idx + 1}`,
@@ -619,8 +620,8 @@ export function redactGitTheaterReel(
 
   return {
     ...reel,
-    repoLabel: locale === 'ko' ? `저장소 #${repoIndex1Based}` : `Repo #${repoIndex1Based}`,
-    branch: locale === 'ko' ? '브랜치' : 'branch',
+    repoLabel: locale === 'zh' ? `仓库 #${repoIndex1Based}` : locale === 'ko' ? `저장소 #${repoIndex1Based}` : `Repo #${repoIndex1Based}`,
+    branch: locale === 'zh' ? '分支' : locale === 'ko' ? '브랜치' : 'branch',
     cast,
     commits,
   };

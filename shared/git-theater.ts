@@ -95,35 +95,36 @@ const DEMO_SPECS: ReadonlyArray<{
   area: string;
   en: string;
   ko: string;
+  zh: string;
   files: number;
   ins: number;
   del: number;
   milestone?: boolean;
 }> = [
-  { kind: 'chore', authorIdx: 0, area: 'scaffold', en: 'chore: initialize workspace manifest', ko: 'chore: 워크스페이스 매니페스트 초기화', files: 6, ins: 140, del: 12, milestone: true },
-  { kind: 'feat', authorIdx: 1, area: 'src/worker', en: 'feat: add agent status snapshot poller', ko: 'feat: 에이전트 상태 스냅샷 폴러 추가', files: 4, ins: 185, del: 20 },
-  { kind: 'feat', authorIdx: 2, area: 'shared/stage', en: 'feat: build canvas pixel-art office renderer', ko: 'feat: 캔버스 오피스 스테이지 렌더러 구현', files: 5, ins: 260, del: 18 },
-  { kind: 'test', authorIdx: 3, area: 'src/tests', en: 'test: add snapshot normalizer edge cases', ko: 'test: 스냅샷 정규화 경계 테스트 보강', files: 3, ins: 120, del: 8 },
-  { kind: 'fix', authorIdx: 1, area: 'src/redact', en: 'fix: tighten token scrubbing patterns', ko: 'fix: 토큰 마스킹 패턴 정확도 개선', files: 2, ins: 64, del: 24 },
-  { kind: 'docs', authorIdx: 4, area: 'docs', en: 'docs: document keyboard shortcut matrix', ko: 'docs: 단축키 안내 표 정리', files: 2, ins: 95, del: 10 },
-  { kind: 'refactor', authorIdx: 5, area: 'shared/camera', en: 'refactor: extract spotlight camera easing', ko: 'refactor: 스포트라이트 카메라 보간 분리', files: 4, ins: 148, del: 162, milestone: true },
-  { kind: 'feat', authorIdx: 0, area: 'shared/sound', en: 'feat: synthesize ambient office soundscape', ko: 'feat: 오피스 환경 효과음 합성기 구현', files: 3, ins: 210, del: 14 },
-  { kind: 'fix', authorIdx: 2, area: 'shared/styles', en: 'fix: lock zero-shift toolbar height invariants', ko: 'fix: 툴바 고정 높이 레이아웃 유지 수정', files: 3, ins: 88, del: 42 },
-  { kind: 'test', authorIdx: 3, area: 'src/tests', en: 'test: verify zero-shift toolbar pixel budget', ko: 'test: 툴바 픽셀 예산 검증 테스트 추가', files: 2, ins: 130, del: 6 },
-  { kind: 'feat', authorIdx: 6, area: 'shared/pet', en: 'feat: launch pocket pet terrarium habitat', ko: 'feat: 포켓 펫 테라리움 기능 추가', files: 6, ins: 290, del: 15 },
-  { kind: 'merge', authorIdx: 4, area: 'main', en: 'merge: integrate pocket pet terrarium PR', ko: 'merge: 포켓 펫 테라리움 PR 병합', files: 9, ins: 340, del: 22, milestone: true },
-  { kind: 'feat', authorIdx: 7, area: 'shared/raid', en: 'feat: add pomodoro boss raid encounter engine', ko: 'feat: 포모도로 보스 레이드 엔진 추가', files: 5, ins: 275, del: 19 },
-  { kind: 'fix', authorIdx: 7, area: 'shared/raid', en: 'fix: prevent double visual stepping at 2x speed', ko: 'fix: 2배속 중복 스텝 방지 수정', files: 2, ins: 48, del: 31 },
-  { kind: 'refactor', authorIdx: 5, area: 'shared/chrome', en: 'refactor: unify panel and editor chrome sync', ko: 'refactor: 패널·에디터 툴바 동기화 통합', files: 4, ins: 132, del: 118 },
-  { kind: 'test', authorIdx: 3, area: 'src/tests', en: 'test: cover boss raid phase transitions', ko: 'test: 보스 레이드 단계 전환 테스트 추가', files: 2, ins: 165, del: 12 },
-  { kind: 'chore', authorIdx: 6, area: 'assets', en: 'chore: compress bundled theme backdrop sheets', ko: 'chore: 테마 배경 스프라이트 시트 최적화', files: 8, ins: 90, del: 180, milestone: true },
-  { kind: 'feat', authorIdx: 1, area: 'src/git', en: 'feat: add opaque repoId read-only git reader', ko: 'feat: 불투명 repoId 읽기 전용 Git 수집기 추가', files: 4, ins: 245, del: 10 },
-  { kind: 'fix', authorIdx: 0, area: 'src/security', en: 'fix: strip dangerous keys from git RPC args', ko: 'fix: Git RPC 인자 위험 키 제거 보강', files: 2, ins: 58, del: 14 },
-  { kind: 'feat', authorIdx: 2, area: 'shared/theater', en: 'feat: build 30s git history theater engine', ko: 'feat: 30초 Git 히스토리 극장 엔진 구현', files: 5, ins: 380, del: 24, milestone: true },
-  { kind: 'docs', authorIdx: 4, area: 'shared/i18n', en: 'docs: add EN and KO theater localization strings', ko: 'docs: 극장 모드 한영 다국어 문구 추가', files: 2, ins: 112, del: 16 },
-  { kind: 'test', authorIdx: 3, area: 'src/tests', en: 'test: verify redaction leaks across theater views', ko: 'test: 극장 화면 민감정보 마스킹 검증 추가', files: 3, ins: 220, del: 9 },
-  { kind: 'other', authorIdx: 5, area: 'shared/styles', en: 'polish: refine cinema marquee frame and scrubber', ko: 'polish: 극장 프레임 및 탐색 막대 다듬기', files: 3, ins: 104, del: 28 },
-  { kind: 'feat', authorIdx: 0, area: 'release', en: 'release: v1.0.0 Git History Theater curtain call', ko: 'release: v1.0.0 Git 히스토리 극장 릴리스', files: 10, ins: 410, del: 35, milestone: true },
+  { kind: 'chore', authorIdx: 0, area: 'scaffold', en: 'chore: initialize workspace manifest', ko: 'chore: 워크스페이스 매니페스트 초기화', zh: 'chore: 初始化工作区清单', files: 6, ins: 140, del: 12, milestone: true },
+  { kind: 'feat', authorIdx: 1, area: 'src/worker', en: 'feat: add agent status snapshot poller', ko: 'feat: 에이전트 상태 스냅샷 폴러 추가', zh: 'feat: 新增机器人状态快照轮询器', files: 4, ins: 185, del: 20 },
+  { kind: 'feat', authorIdx: 2, area: 'shared/stage', en: 'feat: build canvas pixel-art office renderer', ko: 'feat: 캔버스 오피스 스테이지 렌더러 구현', zh: 'feat: 实现像素风办公室画布渲染器', files: 5, ins: 260, del: 18 },
+  { kind: 'test', authorIdx: 3, area: 'src/tests', en: 'test: add snapshot normalizer edge cases', ko: 'test: 스냅샷 정규화 경계 테스트 보강', zh: 'test: 补充快照归一化边界用例', files: 3, ins: 120, del: 8 },
+  { kind: 'fix', authorIdx: 1, area: 'src/redact', en: 'fix: tighten token scrubbing patterns', ko: 'fix: 토큰 마스킹 패턴 정확도 개선', zh: 'fix: 加强敏感令牌脱敏匹配规则', files: 2, ins: 64, del: 24 },
+  { kind: 'docs', authorIdx: 4, area: 'docs', en: 'docs: document keyboard shortcut matrix', ko: 'docs: 단축키 안내 표 정리', zh: 'docs: 整理快捷键说明文档', files: 2, ins: 95, del: 10 },
+  { kind: 'refactor', authorIdx: 5, area: 'shared/camera', en: 'refactor: extract spotlight camera easing', ko: 'refactor: 스포트라이트 카메라 보간 분리', zh: 'refactor: 抽离聚光灯镜头缓动插值', files: 4, ins: 148, del: 162, milestone: true },
+  { kind: 'feat', authorIdx: 0, area: 'shared/sound', en: 'feat: synthesize ambient office soundscape', ko: 'feat: 오피스 환경 효과음 합성기 구현', zh: 'feat: 实现办公室氛围音效合成器', files: 3, ins: 210, del: 14 },
+  { kind: 'fix', authorIdx: 2, area: 'shared/styles', en: 'fix: lock zero-shift toolbar height invariants', ko: 'fix: 툴바 고정 높이 레이아웃 유지 수정', zh: 'fix: 锁定工具栏零抖动固定高度', files: 3, ins: 88, del: 42 },
+  { kind: 'test', authorIdx: 3, area: 'src/tests', en: 'test: verify zero-shift toolbar pixel budget', ko: 'test: 툴바 픽셀 예산 검증 테스트 추가', zh: 'test: 验证工具栏零偏移像素预算', files: 2, ins: 130, del: 6 },
+  { kind: 'feat', authorIdx: 6, area: 'shared/pet', en: 'feat: launch pocket pet terrarium habitat', ko: 'feat: 포켓 펫 테라리움 기능 추가', zh: 'feat: 上线口袋宠物生态箱模式', files: 6, ins: 290, del: 15 },
+  { kind: 'merge', authorIdx: 4, area: 'main', en: 'merge: integrate pocket pet terrarium PR', ko: 'merge: 포켓 펫 테라리움 PR 병합', zh: 'merge: 合并口袋宠物生态箱分支', files: 9, ins: 340, del: 22, milestone: true },
+  { kind: 'feat', authorIdx: 7, area: 'shared/raid', en: 'feat: add pomodoro boss raid encounter engine', ko: 'feat: 포모도로 보스 레이드 엔진 추가', zh: 'feat: 新增番茄钟 Boss 副本引擎', files: 5, ins: 275, del: 19 },
+  { kind: 'fix', authorIdx: 7, area: 'shared/raid', en: 'fix: prevent double visual stepping at 2x speed', ko: 'fix: 2배속 중복 스텝 방지 수정', zh: 'fix: 修复 2 倍速下画面重复步进问题', files: 2, ins: 48, del: 31 },
+  { kind: 'refactor', authorIdx: 5, area: 'shared/chrome', en: 'refactor: unify panel and editor chrome sync', ko: 'refactor: 패널·에디터 툴바 동기화 통합', zh: 'refactor: 统一面板与编辑器工具栏同步', files: 4, ins: 132, del: 118 },
+  { kind: 'test', authorIdx: 3, area: 'src/tests', en: 'test: cover boss raid phase transitions', ko: 'test: 보스 레이드 단계 전환 테스트 추가', zh: 'test: 覆盖 Boss 副本阶段流转测试', files: 2, ins: 165, del: 12 },
+  { kind: 'chore', authorIdx: 6, area: 'assets', en: 'chore: compress bundled theme backdrop sheets', ko: 'chore: 테마 배경 스프라이트 시트 최적화', zh: 'chore: 压缩内置主题背景素材图', files: 8, ins: 90, del: 180, milestone: true },
+  { kind: 'feat', authorIdx: 1, area: 'src/git', en: 'feat: add opaque repoId read-only git reader', ko: 'feat: 불투명 repoId 읽기 전용 Git 수집기 추가', zh: 'feat: 新增只读 Git 提交历史读取器', files: 4, ins: 245, del: 10 },
+  { kind: 'fix', authorIdx: 0, area: 'src/security', en: 'fix: strip dangerous keys from git RPC args', ko: 'fix: Git RPC 인자 위험 키 제거 보강', zh: 'fix: 过滤 Git RPC 参数中的危险键名', files: 2, ins: 58, del: 14 },
+  { kind: 'feat', authorIdx: 2, area: 'shared/theater', en: 'feat: build 30s git history theater engine', ko: 'feat: 30초 Git 히스토리 극장 엔진 구현', zh: 'feat: 实现 30 秒 Git 历史剧场引擎', files: 5, ins: 380, del: 24, milestone: true },
+  { kind: 'docs', authorIdx: 4, area: 'shared/i18n', en: 'docs: add EN and KO theater localization strings', ko: 'docs: 극장 모드 한영 다국어 문구 추가', zh: 'docs: 补充剧场模式多语言本地化文案', files: 2, ins: 112, del: 16 },
+  { kind: 'test', authorIdx: 3, area: 'src/tests', en: 'test: verify redaction leaks across theater views', ko: 'test: 극장 화면 민감정보 마스킹 검증 추가', zh: 'test: 验证剧场视图脱敏无泄漏', files: 3, ins: 220, del: 9 },
+  { kind: 'other', authorIdx: 5, area: 'shared/styles', en: 'polish: refine cinema marquee frame and scrubber', ko: 'polish: 극장 프레임 및 탐색 막대 다듬기', zh: 'polish: 优化剧场灯牌边框与进度条', files: 3, ins: 104, del: 28 },
+  { kind: 'feat', authorIdx: 0, area: 'release', en: 'release: v1.0.0 Git History Theater curtain call', ko: 'release: v1.0.0 Git 히스토리 극장 릴리스', zh: 'release: v1.0.0 Git 历史剧场正式发布', files: 10, ins: 410, del: 35, milestone: true },
 ];
 
 const DEMO_AUTHORS: ReadonlyArray<{ name: string; key: string }> = [
@@ -154,7 +155,7 @@ export function createDemoGitTheaterReel(
       timestampMs: baseMs - spanMs + idx * stepMs,
       authorKey: author.key,
       authorName: author.name,
-      subject: locale === 'ko' ? spec.ko : spec.en,
+      subject: locale === 'zh' ? spec.zh : locale === 'ko' ? spec.ko : spec.en,
       filesChanged: spec.files,
       insertions: spec.ins,
       deletions: spec.del,
@@ -167,7 +168,7 @@ export function createDemoGitTheaterReel(
   const cast: GitCastMember[] = DEMO_AUTHORS.map((author, idx) => ({
     authorKey: author.key,
     authorName: author.name,
-    redactedName: locale === 'ko' ? `작성자 #${idx + 1}` : `Author #${idx + 1}`,
+    redactedName: locale === 'zh' ? `作者 #${idx + 1}` : locale === 'ko' ? `작성자 #${idx + 1}` : `Author #${idx + 1}`,
     characterId: POOL_CHARACTER_IDS[idx % POOL_CHARACTER_IDS.length],
     seatSlot: idx,
     commitCount: counts[idx] ?? 0,
@@ -205,7 +206,7 @@ export function resolveTheaterRepoLabel(
 ): string {
   if (redactMode) {
     const idx = extractNumericRepoIndex(repo.repoId);
-    return locale === 'ko' ? `저장소 #${idx}` : `Repo #${idx}`;
+    return locale === 'zh' ? `仓库 #${idx}` : locale === 'ko' ? `저장소 #${idx}` : `Repo #${idx}`;
   }
   return scrubAll(repo.repoLabel || 'repo');
 }
@@ -216,7 +217,7 @@ export function resolveTheaterBranchLabel(
   redactMode: boolean
 ): string {
   if (redactMode) {
-    return locale === 'ko' ? '브랜치' : 'branch';
+    return locale === 'zh' ? '分支' : locale === 'ko' ? '브랜치' : 'branch';
   }
   return scrubAll(branch || 'HEAD');
 }
@@ -229,10 +230,10 @@ export function resolveTheaterAuthorName(
 ): string {
   const ordinal = Math.max(1, fallbackIndex + 1);
   if (redactMode) {
-    return locale === 'ko' ? `작성자 #${ordinal}` : `Author #${ordinal}`;
+    return locale === 'zh' ? `作者 #${ordinal}` : locale === 'ko' ? `작성자 #${ordinal}` : `Author #${ordinal}`;
   }
   if (!member) {
-    return locale === 'ko' ? `작성자 #${ordinal}` : `Author #${ordinal}`;
+    return locale === 'zh' ? `作者 #${ordinal}` : locale === 'ko' ? `작성자 #${ordinal}` : `Author #${ordinal}`;
   }
   return scrubAll(member.authorName);
 }
@@ -251,7 +252,7 @@ export function resolveTheaterAreaLabel(
       areaNum = areaIndexMap ? areaIndexMap.size + 1 : (commitIndex % 6) + 1;
       areaIndexMap?.set(key, areaNum);
     }
-    return locale === 'ko' ? `모듈-${areaNum}` : `module-${areaNum}`;
+    return locale === 'zh' ? `模块-${areaNum}` : locale === 'ko' ? `모듈-${areaNum}` : `module-${areaNum}`;
   }
   return scrubAll(commit.topArea || 'root');
 }
@@ -264,7 +265,7 @@ export function resolveTheaterCommitText(
 ): string {
   if (redactMode) {
     const num = commitIndex + 1;
-    const label = locale === 'ko' ? `커밋 #${num}` : `Commit #${num}`;
+    const label = locale === 'zh' ? `提交 #${num}` : locale === 'ko' ? `커밋 #${num}` : `Commit #${num}`;
     return `[${commit.commitKind}] ${label} (+${commit.insertions}/-${commit.deletions})`;
   }
   return scrubAll(commit.subject);
