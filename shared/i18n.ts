@@ -2138,6 +2138,7 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
     badgeNeedsYou: (optionsCount) => (optionsCount > 0 ? `★ 待你处理 (${optionsCount})` : '★ 待你处理'),
     badgeError: '! 出错',
     badgePaused: 'Zzz 已暂停',
+    badgeRemote: '? 远程',
     calloutNeedsOwner: (count) =>
       count > 1 ? `▲ 待你处理 (${count}) · 老板` : '▲ 待你处理 · 老板',
     privateLabel: '隐私',
@@ -2149,6 +2150,8 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
     workerWithProvider: (provider) => `子助手(${provider})`,
     botGeneric: '机器人',
     botNumbered: (seq) => `机器人 #${seq}`,
+    machineNumbered: (seq) => `设备 #${seq}`,
+    machineOffline: (name) => `${name}（离线）`,
     ownerActor: '老板',
     unknownActor: '未知',
     automationGeneric: '定时自动化',
@@ -2170,6 +2173,11 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
     needsDecisionPrefix: (prompt) => `等待决策：${prompt}`,
     noActiveTask: '暂无进行中的任务',
     usingToolPrefix: (tool) => `使用工具：${tool}`,
+    sectionPairedMachine: '已配对的设备',
+    pairedMachineNote:
+      '这个机器人运行在已配对的设备上。在这里看不到它在做什么，也不能给它发消息。',
+    pairedMachineOfflineNote:
+      '该设备没有响应上次检查，这里的信息可能不是最新的。',
     sectionSwitchCharacter: '切换角色形象 (10)',
     sectionRecentMessages: '最近请求 / 回复',
     noRecentMessages: '暂无最近请求或回复',

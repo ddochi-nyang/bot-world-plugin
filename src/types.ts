@@ -760,6 +760,8 @@ export function botStatusLabel(status: BotActivityStatus, locale: UiLocale = 'en
         return '出错';
       case 'Idle':
         return '空闲';
+      case 'Unknown':
+        return '远程 / 未知';
     }
   }
   if (locale === 'ko') {

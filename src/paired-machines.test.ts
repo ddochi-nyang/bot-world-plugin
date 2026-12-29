@@ -1111,11 +1111,16 @@ describe('Paired machines: views', () => {
     assert.ok(titles(local).includes(s.sectionActiveTask));
     assert.ok(local.all('bw-btn-teleport').length > 0);
 
-    const offline = await uiSnapshot({ studioOffline: true, locale: 'ko' });
-    const view = renderDetail(offline, offline.bots['r-atlas'], false, 'ko');
-    assert.equal(view.all('bw-machine-badge')[0].textContent, 'Studio Mini (오프라인)');
-    assert.equal(view.all('bw-badge-remote')[0].textContent, '원격 / 알 수 없음');
-    assert.ok(view.textContent.includes(UI_STRINGS.ko.pairedMachineOfflineNote));
+    for (const [locale, name, status] of [
+      ['ko', 'Studio Mini (오프라인)', '원격 / 알 수 없음'],
+      ['zh', 'Studio Mini（离线）', '远程 / 未知'],
+    ] as const) {
+      const offline = await uiSnapshot({ studioOffline: true, locale });
+      const view = renderDetail(offline, offline.bots['r-atlas'], false, locale);
+      assert.equal(view.all('bw-machine-badge')[0].textContent, name);
+      assert.equal(view.all('bw-badge-remote')[0].textContent, status);
+      assert.ok(view.textContent.includes(UI_STRINGS[locale].pairedMachineOfflineNote));
+    }
   });
 
   test('bot pills and pet name tags carry the badge', async () => {
