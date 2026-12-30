@@ -9,8 +9,10 @@ import {
   MAX_CAMERA_ZOOM,
   MIN_CAMERA_ZOOM,
   clampPan,
+  clampPanForViewport,
   clampZoom,
   createStageViewport,
+  maxPanForViewport,
   pickNextFocusBotId,
   screenToWorld,
   worldToScreen,
@@ -192,6 +194,21 @@ describe('Bot World v0.4.0 — Command & Focus', () => {
     assert.equal(f2, 'b-err');
     const f3 = pickNextFocusBotId(snap, f2);
     assert.equal(f3, 'b-sec');
+
+    // Cover fit mode eliminates pillarbox/letterbox margins and allows horizontal pan at 1.0x zoom
+    const coverVp = createStageViewport(420, 420, designSize, 'cover');
+    assert.equal(coverVp.fitMode, 'cover');
+    assert.ok(coverVp.baseScale > createStageViewport(420, 420, designSize, 'contain').baseScale);
+    const [coverMaxX, coverMaxY] = maxPanForViewport(1.0, coverVp);
+    assert.ok(coverMaxX > 200, `Expected horizontal pan allowance in square cover viewport, got ${coverMaxX}`);
+    assert.equal(coverMaxY, 0);
+    const [clampedCoverX, clampedCoverY] = clampPanForViewport(9999, 9999, 1.0, coverVp);
+    assert.ok(Math.abs(clampedCoverX - coverMaxX) < 1e-6);
+    assert.equal(clampedCoverY, 0);
+    const [cwx, cwy] = screenToWorld(180, 210, coverVp, { zoom: 1.0, panX: 120, panY: 0 });
+    const [csx, csy] = worldToScreen(cwx, cwy, coverVp, { zoom: 1.0, panX: 120, panY: 0 });
+    assert.ok(Math.abs(csx - 180) < 1e-6);
+    assert.ok(Math.abs(csy - 210) < 1e-6);
 
     // When no urgent bots exist, cycles through Working bots
     snap.bots['b-sec'].status = { kind: 'Idle' };
