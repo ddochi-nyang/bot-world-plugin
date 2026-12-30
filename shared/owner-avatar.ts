@@ -208,6 +208,8 @@ export class OwnerAvatarController {
     let best: NearbyBotMatch | null = null;
     for (const [botId, pos] of botPositionsNorm.entries()) {
       if (!isSafeKey(botId) || !Object.hasOwn(snapshot.bots, botId)) continue;
+      // High-fives and coffee award XP, which only this computer's bots have.
+      if (snapshot.bots[botId].machine) continue;
       const d = Math.hypot(pos[0] - this.x, pos[1] - this.y);
       if (d <= radius && (!best || d < best.distance || (d === best.distance && botId < best.botId))) {
         best = { botId, distance: d };

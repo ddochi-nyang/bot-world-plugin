@@ -75,7 +75,9 @@ import {
   filterBotIds,
   getBotRedactedAlias,
   isFilterActive,
+  localSnapshot,
   orderedSnapshotBotIds,
+  toyXpTarget,
 } from '../shared/filter.ts';
 import {
   GitTheaterEngine,
@@ -85,6 +87,7 @@ import {
 } from '../shared/git-theater.ts';
 import { effectiveLocale, getHostLocale, resolveUiLocale, tStrings } from '../shared/i18n.ts';
 import { setButtonContent, svgIcon } from '../shared/icons.ts';
+import { labelWithMachine } from '../shared/machine-badge.ts';
 import { MilestoneTracker, MotionDirector, ReplayController } from '../shared/motion.ts';
 import { computeOfficeBadges } from '../shared/office-badges.ts';
 import {
@@ -1259,7 +1262,7 @@ function handleDropPetToy(kind: PetToyKind): void {
   petRenderer.engine.dropToy(kind);
   soundscape.playCue('handoff', { suppressed: false });
   const snap = state.payload.snapshot;
-  const targetId = state.selectedBotId ?? snap.botOrder[0] ?? null;
+  const targetId = toyXpTarget(snap, state.selectedBotId);
   if (targetId) {
     void awardBotRpgXp(targetId, 'toy').catch(() => {});
   }
@@ -1296,7 +1299,7 @@ function seedOrCelebrateRpgLevels(
 }
 
 async function awardBotRpgXp(botId: string, action: RpgXpAction): Promise<void> {
-  if (!isSafeKey(botId)) return;
+  if (!isSafeKey(botId) || state.payload.snapshot.bots[botId]?.machine) return;
   const locale = currentLocale();
   if (isDemoMode() && demoSession) {
     const res = demoSession.awardRpgXp(botId, action);
@@ -1697,7 +1700,7 @@ function renderReportModal(): void {
         locale,
       })
     : (state.payload.stuckAlerts ?? []);
-  const report = buildOfficeReport(state.payload.events, snap, {
+  const report = buildOfficeReport(state.payload.events, localSnapshot(snap), {
     redactMode,
     locale,
     weeklyTrend: state.payload.weeklyTrend,
@@ -2247,10 +2250,14 @@ function updateStageOverlayLabel(): void {
     return;
   }
   if (state.hoveredBotId && isSafeKey(state.hoveredBotId) && Object.hasOwn(snap.bots, state.hoveredBotId)) {
-    const hoverName = state.payload.redactMode
+    const { redactMode } = state.payload;
+    const hoveredBot = snap.bots[state.hoveredBotId];
+    const hoverName = redactMode
       ? getBotRedactedAlias(state.hoveredBotId, snap, locale)
-      : scrubAll(snap.bots[state.hoveredBotId].name);
-    stageOverlayNote.textContent = s.stageOverlayHover(hoverName);
+      : scrubAll(hoveredBot.name);
+    stageOverlayNote.textContent = s.stageOverlayHover(
+      labelWithMachine(hoverName, hoveredBot, redactMode, locale)
+    );
     return;
   }
   if (isPetMode()) {
@@ -2341,7 +2348,7 @@ function toggleFollowCam(): void {
 function syncChromeLocale(locale: UiLocale): void {
   const s = tStrings(locale);
   const snap = currentDisplayedSnapshot();
-  const botCount = Object.keys(snap.bots).length;
+  const botCount = Object.keys(localSnapshot(snap).bots).length;
   syncToolbarChrome(toolbarChrome, {
     mode: 'panel',
     locale,
@@ -2839,7 +2846,12 @@ function applyIncomingPayload(nextPayload: BotWorldStatePayload): void {
   if (!liveMilestones.isSeeded() || !hadPrev || !nextPayload.snapshot.initialSyncComplete) {
     liveMilestones.seedBaseline(nextPayload.events, nowMs);
   } else {
-    const newEvents = diffSnapshots(prevLiveSnapshot, nextPayload.snapshot, false, locale);
+    const newEvents = diffSnapshots(
+      localSnapshot(prevLiveSnapshot),
+      localSnapshot(nextPayload.snapshot),
+      false,
+      locale
+    );
     if (newEvents.length > 0) {
       liveMotion.enqueueEvents(newEvents, nextPayload.snapshot, theme, locale);
       petRenderer.engine.onEvents(newEvents, locale);

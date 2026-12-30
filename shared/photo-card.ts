@@ -10,6 +10,7 @@ import {
   isWorkerActive,
 } from '../src/types.ts';
 import { resolveThemeName } from './assets-catalog.ts';
+import { localSnapshot } from './filter.ts';
 import { tStrings } from './i18n.ts';
 import { atmosphereIcon, weatherIcon } from './shortcuts.ts';
 import { resolveAtmospherePhase } from './stage-renderer.ts';
@@ -83,7 +84,7 @@ export function buildPhotoCardMetadata(input: {
 
   const phase = resolveAtmospherePhase(input.atmosphereMode ?? 'auto', ts);
   const weatherKind = resolveWeatherKind(input.weatherMode ?? 'auto', phase, input.themeId);
-  const botsList = Object.values(input.snapshot.bots);
+  const botsList = Object.values(localSnapshot(input.snapshot).bots);
   const bots = botsList.length;
   const working = botsList.filter((b) => b.status.kind === 'Working').length;
   const workers = Object.values(input.snapshot.workers).filter((w) => isWorkerActive(w)).length;

@@ -3,6 +3,7 @@ import {
   type AtmosphereMode,
   type AtmospherePhase,
   type BotActivityStatus,
+  type BotMachine,
   type BotRpgProfile,
   type BotState,
   type CharacterId,
@@ -50,6 +51,7 @@ import {
 } from './git-theater.ts';
 import { validateCustomAssetDataUrl } from './creator-studio.ts';
 import { tStrings } from './i18n.ts';
+import { machineBadgeColor, visibleMachine } from './machine-badge.ts';
 import {
   type BubbleKind,
   type CarryProp,
@@ -251,6 +253,8 @@ export function statusBadgeStyle(
       return { text: s.badgeError, bg: '#dc2626', fg: '#ffffff' };
     case 'Paused':
       return { text: s.badgePaused, bg: '#475569', fg: '#e2e8f0' };
+    case 'Unknown':
+      return { text: s.badgeRemote, bg: '#334155', fg: '#e2e8f0' };
   }
 }
 
@@ -1254,6 +1258,7 @@ export class StageRenderer {
       dimmed: boolean;
       isMvp: boolean;
       rpgLevel: number | null;
+      machine: BotMachine | null;
       stuckMinutes: number | null;
     };
 
@@ -1319,7 +1324,7 @@ export class StageRenderer {
 
       const selected = selectedBotId === bot.id;
       const needsOwner = bot.status.kind === 'NeedsOwner';
-      const grayscale = bot.status.kind === 'Paused';
+      const grayscale = bot.status.kind === 'Paused' || bot.machine?.reachable === false;
       const isMatched = !filterActive || filterSet.has(bot.id);
       const dimmed = filterActive && !isMatched;
       const filterHighlighted = filterActive && isMatched;
@@ -1395,6 +1400,7 @@ export class StageRenderer {
         dimmed,
         isMvp: mvpBotId === bot.id,
         rpgLevel: rpgProf ? rpgProf.level : null,
+        machine: bot.machine ? visibleMachine(bot.machine, redactMode, locale) : null,
         stuckMinutes: stuckAlert ? stuckAlert.elapsedMinutes : null,
       });
 
@@ -2008,23 +2014,36 @@ export class StageRenderer {
       let hasLvBadge = false;
       let lvYPos = pillTop;
       let lvRightEdge = left;
-      if (overlay.rpgLevel !== null && overlay.rpgLevel >= 1) {
-        const lvText = `Lv.${overlay.rpgLevel}`;
+      // A bot has either a level or, on a paired machine, a machine badge. They share this corner.
+      const cornerBadge = overlay.machine
+        ? {
+            text: overlay.machine.tag,
+            fill: machineBadgeColor(overlay.machine),
+            stroke: 'rgba(255, 255, 255, 0.6)',
+          }
+        : overlay.rpgLevel !== null && overlay.rpgLevel >= 1
+          ? {
+              text: `Lv.${overlay.rpgLevel}`,
+              fill: overlay.rpgLevel >= 5 ? 'rgba(180, 83, 9, 0.94)' : 'rgba(67, 56, 202, 0.92)',
+              stroke: overlay.rpgLevel >= 5 ? '#facc15' : 'rgba(165, 180, 252, 0.85)',
+            }
+          : null;
+      if (cornerBadge) {
         ctx.font = `700 ${Math.round(8.5 * npScale)}px ${CANVAS_FONT_FAMILY}`;
-        const lvW = Math.max(24 * npScale, ctx.measureText(lvText).width + 8 * npScale);
+        const lvW = Math.max(24 * npScale, ctx.measureText(cornerBadge.text).width + 8 * npScale);
         const lvH = 13 * npScale;
         const lvX = left + 2 * npScale;
         const lvY = Math.max(bgTop + 3, pillTop - lvH - 2 * npScale);
         drawRoundedRect(ctx, lvX, lvY, lvW, lvH, 5 * npScale);
-        ctx.fillStyle = overlay.rpgLevel >= 5 ? 'rgba(180, 83, 9, 0.94)' : 'rgba(67, 56, 202, 0.92)';
+        ctx.fillStyle = cornerBadge.fill;
         ctx.fill();
-        ctx.strokeStyle = overlay.rpgLevel >= 5 ? '#facc15' : 'rgba(165, 180, 252, 0.85)';
+        ctx.strokeStyle = cornerBadge.stroke;
         ctx.lineWidth = 1;
         ctx.stroke();
         ctx.fillStyle = '#fefce8';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(lvText, lvX + lvW * 0.5, lvY + lvH * 0.52);
+        ctx.fillText(cornerBadge.text, lvX + lvW * 0.5, lvY + lvH * 0.52);
         obstacles.push([lvX, lvY, lvW, lvH]);
         hasLvBadge = true;
         lvYPos = lvY;
@@ -2778,6 +2797,8 @@ export class StageRenderer {
           screenX: deskScreen[0] + xShift,
           screenY: deskScreen[1] - 40 * vt.scale,
         };
+      case 'Unknown':
+        return null;
     }
   }
 

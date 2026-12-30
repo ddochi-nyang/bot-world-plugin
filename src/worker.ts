@@ -23,6 +23,7 @@ import {
   utf8JsonBytes,
   validateCustomAssetDataUrl,
 } from '../shared/creator-studio.ts';
+import { localSnapshot } from '../shared/filter.ts';
 import {
   effectiveLocale,
   localizeBotErrorMessage,
@@ -67,6 +68,7 @@ import {
   sendQuickBotMessage,
   validateQuickMessageBody,
 } from './orca-cli.ts';
+import { withPairedMachines } from './paired-machines.ts';
 import { PollerSession } from './poller.ts';
 import './protocol.ts';
 import { redactLabel, scrubAll } from './redact.ts';
@@ -691,6 +693,7 @@ export class BotWorldWorkerController {
     desktopNotifications: boolean;
     stuckThresholdMin: number;
     bossRaidMode: BossRaidMode;
+    showPairedMachines: boolean;
     redactMode: boolean;
     pollIntervalSec: number;
     language: LanguageSetting;
@@ -703,6 +706,7 @@ export class BotWorldWorkerController {
     desktopNotifications: false,
     stuckThresholdMin: DEFAULT_STUCK_THRESHOLD_MIN,
     bossRaidMode: 'auto',
+    showPairedMachines: true,
     redactMode: false,
     pollIntervalSec: 5,
     language: 'auto',
@@ -846,6 +850,7 @@ export class BotWorldWorkerController {
     desktopNotifications: boolean;
     stuckThresholdMin: number;
     bossRaidMode: BossRaidMode;
+    showPairedMachines: boolean;
     redactMode: boolean;
     pollIntervalSec: number;
     language: LanguageSetting;
@@ -858,6 +863,7 @@ export class BotWorldWorkerController {
     let desktopNotifications = false;
     let stuckThresholdMin = DEFAULT_STUCK_THRESHOLD_MIN;
     let bossRaidMode: BossRaidMode = 'auto';
+    let showPairedMachines = true;
     let redactMode = false;
     let pollIntervalSec = 5;
     let language: LanguageSetting = 'auto';
@@ -888,6 +894,9 @@ export class BotWorldWorkerController {
         if (isValidBossRaidMode(all.bossRaidMode)) {
           bossRaidMode = all.bossRaidMode;
         }
+        if (typeof all.showPairedMachines === 'boolean') {
+          showPairedMachines = all.showPairedMachines;
+        }
         if (typeof all.redactMode === 'boolean') {
           redactMode = all.redactMode;
         }
@@ -908,6 +917,7 @@ export class BotWorldWorkerController {
       desktopNotifications,
       stuckThresholdMin,
       bossRaidMode,
+      showPairedMachines,
       redactMode,
       pollIntervalSec,
       language,
@@ -939,7 +949,9 @@ export class BotWorldWorkerController {
       locale,
     });
     const payload: BotWorldStatePayload = {
-      snapshot: safeSnapshot,
+      snapshot: this.lastSettings.showPairedMachines
+        ? withPairedMachines(safeSnapshot, this.session.botListFeed.machines, redact, locale)
+        : safeSnapshot,
       events: [],
       keyframes: [],
       activeTheme: this.prefs.activeTheme,
@@ -1027,7 +1039,13 @@ export class BotWorldWorkerController {
       totalBytes = utf8ByteLength(payload);
     }
 
-    // If snapshot alone still exceeds MAX_IPC_PAYLOAD_BYTES, trim non-critical snapshot tails
+    // If snapshot alone still exceeds MAX_IPC_PAYLOAD_BYTES, bots on paired machines go first. All
+    // the rest of it is about this machine.
+    if (totalBytes > MAX_IPC_PAYLOAD_BYTES) {
+      payload.snapshot = localSnapshot(payload.snapshot);
+      totalBytes = utf8ByteLength(payload);
+    }
+    // Then trim non-critical snapshot tails
     while (totalBytes > MAX_IPC_PAYLOAD_BYTES && payload.snapshot.recentMessages.length > 0) {
       payload.snapshot.recentMessages.splice(
         0,

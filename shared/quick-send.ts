@@ -7,7 +7,7 @@ import {
   isSafeKey,
 } from '../src/types.ts';
 import { clearChildren, copyTextToClipboard, el } from './dom.ts';
-import { getBotRedactedAlias, orderedSnapshotBotIds } from './filter.ts';
+import { getBotRedactedAlias, localSnapshot, orderedSnapshotBotIds } from './filter.ts';
 import { tStrings } from './i18n.ts';
 import { clearTooltip, setTooltip } from './tooltip.ts';
 
@@ -270,6 +270,7 @@ export class QuickSendBar {
   private currentAllowQuickSend = false;
   private currentDemoMode = false;
   private currentSending = false;
+  private remoteSelected = false;
 
   constructor(options: {
     compact?: boolean;
@@ -341,7 +342,7 @@ export class QuickSendBar {
   }
 
   private submit(): void {
-    if (this.currentSending) return;
+    if (this.currentSending || this.remoteSelected) return;
     const targetId = this.targetSelect.value;
     const msg = this.input.value.trim();
     if (!targetId || msg.length === 0) return;
@@ -358,14 +359,23 @@ export class QuickSendBar {
     this.currentDemoMode = state.demoMode;
     this.currentSending = state.sending;
 
-    const botIds = orderedSnapshotBotIds(state.snapshot);
+    // Messages only go to this computer's bots. While a bot on a paired one is selected, the bar is
+    // empty and sends nothing, because its last target is not the bot the owner is looking at.
+    const { selectedBotId } = state;
+    this.remoteSelected = Boolean(selectedBotId && state.snapshot.bots[selectedBotId]?.machine);
+    this.root.classList.toggle('bw-bar-empty', this.remoteSelected);
+    this.root.inert = this.remoteSelected;
+    this.root.setAttribute('aria-hidden', String(this.remoteSelected));
+
+    const snapshot = localSnapshot(state.snapshot);
+    const botIds = orderedSnapshotBotIds(snapshot);
     const optPairs: Array<{ id: string; label: string }> = botIds
-      .filter((id) => isSafeKey(id) && Object.hasOwn(state.snapshot.bots, id))
+      .filter((id) => isSafeKey(id) && Object.hasOwn(snapshot.bots, id))
       .map((id) => ({
         id,
         label: state.redactMode
-          ? getBotRedactedAlias(id, state.snapshot, state.locale)
-          : scrubAll(state.snapshot.bots[id].name),
+          ? getBotRedactedAlias(id, snapshot, state.locale)
+          : scrubAll(snapshot.bots[id].name),
       }));
 
     const sig = optPairs.map((o) => `${o.id}:${o.label}`).join('|');

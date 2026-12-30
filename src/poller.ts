@@ -11,8 +11,10 @@ import {
   applyWorktreePs,
   pruneSnapshotState,
   rebaselineSnapshot,
+  removeBot,
 } from './normalize.ts';
-import { type OrcaClient, OrcaCliError } from './orca-cli.ts';
+import { type CliEnvelope, type OrcaClient, OrcaCliError } from './orca-cli.ts';
+import { type PairedMachine, readPairedMachines } from './paired-machines.ts';
 import { scrubAll } from './redact.ts';
 import { type WorldSnapshot, createEmptySnapshot } from './types.ts';
 
@@ -22,6 +24,9 @@ const DEFAULT_MEDIUM_INTERVAL_MS = 5_000;
 const SLOW_INTERVAL_MS = 25_000;
 const MAX_BACKOFF_SECS = 30;
 const MAX_CONCURRENT_CLI = 4;
+const BOT_LIST_GRACE_MS = 750;
+const BOT_LIST_FAILURES_UNTIL_OFFLINE = 2;
+const MAX_SKIPPED_BOT_LISTS = 3;
 
 export function computeSnapshotFingerprint(snapshot: WorldSnapshot): string {
   return JSON.stringify({
@@ -67,6 +72,108 @@ async function runWithConcurrency<T>(
   return results;
 }
 
+type BotListCall = { done: Promise<void>; stale: boolean; next: (() => void) | null };
+
+/**
+ * Runs `bot list` without letting it hold up a tick. Orca waits for every paired computer before it
+ * answers, so one that is asleep can take seconds. A tick waits for a short grace period; after that
+ * the call keeps running and a later tick picks up the answer.
+ */
+class BotListFeed {
+  machines: PairedMachine[] = [];
+  /** `machines` as text, written only when they change, so that every tick can compare it. */
+  machinesJson = '[]';
+  /** True once a call to this runtime is over, whether or not it worked. */
+  settled = false;
+  /** True once a call to this runtime has worked. */
+  answered = false;
+  /** This computer's bots in the last answer. */
+  localBotIds: ReadonlySet<string> = new Set();
+  graceMs = BOT_LIST_GRACE_MS;
+  private failures = 0;
+  private turnsToSkip = 0;
+  private call: BotListCall | null = null;
+  private result: { env: CliEnvelope<unknown> | null } | null = null;
+
+  /**
+   * Starts a call, but never a second one next to it, because each takes up a CLI slot while it
+   * runs. After a restart of Orca, the new runtime is asked once the call to the old one is over.
+   */
+  start(cli: OrcaClient): void {
+    if (this.call) {
+      if (this.call.stale) this.call.next = () => this.start(cli);
+      return;
+    }
+    if (this.turnsToSkip > 0) {
+      this.turnsToSkip--;
+      return;
+    }
+    const call: BotListCall = { done: Promise.resolve(), stale: false, next: null };
+    this.call = call;
+    call.done = cli
+      .botList()
+      .catch(() => null)
+      .then((env) => {
+        this.call = null;
+        if (call.stale) call.next?.();
+        else this.result = { env };
+      });
+  }
+
+  async wait(): Promise<void> {
+    if (!this.call || this.call.stale) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const grace = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, this.graceMs);
+    });
+    await Promise.race([this.call.done, grace]);
+    clearTimeout(timer);
+  }
+
+  /** Takes in a call that is over. Only for the poller itself, never while a tier is running. */
+  applyTo(snapshot: WorldSnapshot): void {
+    const { result } = this;
+    if (!result) return;
+    this.result = null;
+    this.settled = true;
+    if (result.env) {
+      this.answered = true;
+      this.failures = 0;
+      this.localBotIds = new Set(applyBotList(snapshot, result.env));
+      this.setMachines(readPairedMachines(result.env.result, this.machines));
+      return;
+    }
+    // The bots from the last answer stay until a call works again.
+    this.failures++;
+    this.turnsToSkip = Math.min(MAX_SKIPPED_BOT_LISTS, 2 ** (this.failures - 1) - 1);
+    if (this.failures === BOT_LIST_FAILURES_UNTIL_OFFLINE) {
+      this.setMachines(this.machines.map((machine) => ({ ...machine, reachable: false })));
+    }
+  }
+
+  /** Makes the next start() ask, even after failures. */
+  retryNow(): void {
+    this.turnsToSkip = 0;
+  }
+
+  /** Forgets what a runtime said. An answer that is still on its way is dropped. */
+  reset(): void {
+    this.setMachines([]);
+    this.localBotIds = new Set();
+    this.settled = false;
+    this.answered = false;
+    this.failures = 0;
+    this.turnsToSkip = 0;
+    this.result = null;
+    if (this.call) this.call.stale = true;
+  }
+
+  private setMachines(machines: PairedMachine[]): void {
+    this.machines = machines;
+    this.machinesJson = JSON.stringify(machines);
+  }
+}
+
 export class PollerSession {
   snapshot: WorldSnapshot = createEmptySnapshot();
   backoffSecs = 2;
@@ -83,8 +190,17 @@ export class PollerSession {
   mediumIntervalMs = DEFAULT_MEDIUM_INTERVAL_MS;
   fastIntervalMs = FAST_INTERVAL_MS;
   uiActive = true;
+  readonly botListFeed = new BotListFeed();
+  /** Every bot that `worktree ps` has named, and whether it still does. */
+  private readonly namedByPs = new Map<string, boolean>();
+  /** Bots whose items and chats have been read. */
+  private readonly polledBots = new Set<string>();
   private lastEmittedFingerprint: string | null = null;
   private hasEmittedInitial = false;
+
+  private fingerprint(): string {
+    return computeSnapshotFingerprint(this.snapshot) + this.botListFeed.machinesJson;
+  }
 
   setPollIntervalSec(sec: number): void {
     const clamped = Math.max(2, Math.min(60, Math.trunc(sec)));
@@ -117,8 +233,16 @@ export class PollerSession {
     return { runSlow, runFast, runMedium };
   }
 
-  triggerRebaseline(): void {
+  /** Forgets what an earlier runtime said. This computer's bots stay until the new one names them. */
+  startOver(): void {
     rebaselineSnapshot(this.snapshot);
+    this.botListFeed.reset();
+    this.namedByPs.clear();
+    this.polledBots.clear();
+  }
+
+  triggerRebaseline(): void {
+    this.startOver();
     this.slowSynced = false;
     this.fastSynced = false;
     this.mediumSynced = false;
@@ -132,6 +256,27 @@ export class PollerSession {
     this.snapshot.runtime.state = 'unavailable';
     this.snapshot.runtime.errorMessage = scrubAll(msg);
     this.snapshot.initialSyncComplete = false;
+  }
+
+  private async runFastTier(cli: OrcaClient): Promise<void> {
+    const named = await pollFastTier(cli, this.snapshot);
+    if (named.length === 0) return;
+    for (const id of this.namedByPs.keys()) this.namedByPs.set(id, false);
+    for (const id of named) this.namedByPs.set(id, true);
+  }
+
+  /**
+   * Takes out bots that were deleted in Orca. `worktree ps` runs on every tick, so it decides about
+   * each bot it has ever named, and a slow or failing `bot list` changes nothing about them.
+   * `bot list` decides about the others. Until one of the two names a bot, all of them stay.
+   */
+  private removeDeletedBots(): void {
+    const { localBotIds } = this.botListFeed;
+    if (this.namedByPs.size === 0 && localBotIds.size === 0) return;
+    for (const id of Object.keys(this.snapshot.bots)) {
+      const exists = this.namedByPs.get(id) ?? localBotIds.has(id);
+      if (!exists) removeBot(this.snapshot, id);
+    }
   }
 
   finishTick(
@@ -149,7 +294,7 @@ export class PollerSession {
         return { emitted: null, sleepMs };
       }
       this.snapshot.capturedAt = nowMs;
-      this.lastEmittedFingerprint = computeSnapshotFingerprint(this.snapshot);
+      this.lastEmittedFingerprint = this.fingerprint();
       return { emitted: structuredClone(this.snapshot), sleepMs };
     }
 
@@ -161,6 +306,7 @@ export class PollerSession {
       this.slowSynced &&
       this.fastSynced &&
       this.mediumSynced &&
+      this.botListFeed.settled &&
       !this.snapshot.rebaselineNeeded;
 
     const emitted =
@@ -168,7 +314,7 @@ export class PollerSession {
         ? (() => {
             this.snapshot.capturedAt = nowMs;
             pruneSnapshotState(this.snapshot, nowMs);
-            this.lastEmittedFingerprint = computeSnapshotFingerprint(this.snapshot);
+            this.lastEmittedFingerprint = this.fingerprint();
             this.hasEmittedInitial = true;
             return structuredClone(this.snapshot);
           })()
@@ -191,14 +337,15 @@ export class PollerSession {
 
     if (runSlow) {
       this.lastSlowMs = this.elapsedMs;
+      if (options?.forceFull) this.botListFeed.retryNow();
       try {
-        const rebaselined = await pollSlowTier(cli, this.snapshot, this.slowItemCursor);
+        const rebaselined = await pollSlowTier(cli, this);
         this.slowItemCursor = (this.slowItemCursor + 1) >>> 0;
         if (rebaselined || this.snapshot.rebaselineNeeded) {
           if (this.snapshot.rebaselineNeeded) {
             this.triggerRebaseline();
             try {
-              await pollSlowTier(cli, this.snapshot, this.slowItemCursor);
+              await pollSlowTier(cli, this);
               this.slowSynced = true;
             } catch (err) {
               if (err instanceof OrcaCliError && err.code === 'stopped') throw err;
@@ -226,14 +373,14 @@ export class PollerSession {
     if (!runtimeUnavailable && runFast) {
       this.lastFastMs = this.elapsedMs;
       try {
-        await pollFastTier(cli, this.snapshot);
+        await this.runFastTier(cli);
         if (this.snapshot.rebaselineNeeded) {
           this.triggerRebaseline();
           runMedium = true;
           try {
-            await pollSlowTier(cli, this.snapshot, this.slowItemCursor);
+            await pollSlowTier(cli, this);
             this.slowSynced = true;
-            await pollFastTier(cli, this.snapshot);
+            await this.runFastTier(cli);
             this.fastSynced = true;
           } catch (err) {
             if (err instanceof OrcaCliError && err.code === 'stopped') throw err;
@@ -250,15 +397,28 @@ export class PollerSession {
       }
     }
 
+    if (!runtimeUnavailable) {
+      this.botListFeed.applyTo(this.snapshot);
+      this.removeDeletedBots();
+      // The first sync needs the items and chats of every bot, also of one that was named late.
+      const unpolled = this.snapshot.botOrder.some((id) => !this.polledBots.has(id));
+      if (unpolled && !this.snapshot.initialSyncComplete) {
+        this.mediumSynced = false;
+        runMedium = true;
+      }
+    }
+
     if (!runtimeUnavailable && runMedium) {
       this.lastMediumMs = this.elapsedMs;
       const fetchAll = !this.mediumSynced;
       try {
-        await pollMediumTier(cli, this.snapshot, this.mediumBotCursor, fetchAll);
+        const polled = await pollMediumTier(cli, this.snapshot, this.mediumBotCursor, fetchAll);
+        for (const id of polled) this.polledBots.add(id);
         this.mediumBotCursor = (this.mediumBotCursor + 1) >>> 0;
         if (this.snapshot.rebaselineNeeded) {
           this.triggerRebaseline();
-        } else if (this.slowSynced) {
+        } else if (this.slowSynced && (polled.length > 0 || this.botListFeed.answered)) {
+          // With no bot to poll, only `bot list` can tell whether there really is none.
           this.mediumSynced = true;
         }
       } catch (err) {
@@ -279,9 +439,10 @@ export class PollerSession {
         this.slowSynced &&
         this.fastSynced &&
         this.mediumSynced &&
+        this.botListFeed.settled &&
         !this.snapshot.rebaselineNeeded;
       this.snapshot.initialSyncComplete = nextInitialSync;
-      const nextFingerprint = computeSnapshotFingerprint(this.snapshot);
+      const nextFingerprint = this.fingerprint();
       anyChanged =
         !this.hasEmittedInitial ||
         Boolean(options?.forceFull) ||
@@ -299,11 +460,8 @@ export class PollerSession {
   }
 }
 
-async function pollSlowTier(
-  cli: OrcaClient,
-  snapshot: WorldSnapshot,
-  botCursor: number
-): Promise<boolean> {
+async function pollSlowTier(cli: OrcaClient, session: PollerSession): Promise<boolean> {
+  const { snapshot, botListFeed, slowItemCursor: botCursor } = session;
   if (cli.isStopped()) throw new OrcaCliError('stopped', 'Poller stopped');
   const status = await cli.status();
   applyStatus(snapshot, status);
@@ -316,28 +474,28 @@ async function pollSlowTier(
 
   let rebaselined = false;
   if (snapshot.rebaselineNeeded) {
-    rebaselineSnapshot(snapshot);
+    session.startOver();
     rebaselined = true;
   }
 
   if (cli.isStopped()) throw new OrcaCliError('stopped', 'Poller stopped');
-  const [botsRes, runsRes, autoListRes, autoRunsRes] = await Promise.allSettled([
-    cli.botList(),
+  botListFeed.start(cli);
+  const [runsRes, autoListRes, autoRunsRes] = await Promise.allSettled([
     cli.orchestrationRunList(),
     cli.automationsList(),
     cli.automationsRuns(),
   ]);
+  await botListFeed.wait();
 
-  for (const res of [botsRes, runsRes, autoListRes, autoRunsRes]) {
+  if (cli.isStopped()) throw new OrcaCliError('stopped', 'Poller stopped');
+  for (const res of [runsRes, autoListRes, autoRunsRes]) {
     if (res.status === 'rejected') {
       const err = res.reason;
       if (err instanceof OrcaCliError && err.code === 'stopped') throw err;
     }
   }
 
-  if (botsRes.status === 'fulfilled') {
-    applyBotList(snapshot, botsRes.value);
-  }
+  botListFeed.applyTo(snapshot);
   if (runsRes.status === 'fulfilled') {
     applyRunList(snapshot, runsRes.value);
   }
@@ -363,7 +521,8 @@ async function pollSlowTier(
   return rebaselined;
 }
 
-async function pollFastTier(cli: OrcaClient, snapshot: WorldSnapshot): Promise<void> {
+/** Returns the ids of the bots that `worktree ps` names. */
+async function pollFastTier(cli: OrcaClient, snapshot: WorldSnapshot): Promise<string[]> {
   if (cli.isStopped()) throw new OrcaCliError('stopped', 'Poller stopped');
   const [inbox, firstWorkers, worktrees] = await Promise.all([
     cli.orchestrationInbox(30),
@@ -399,10 +558,11 @@ async function pollFastTier(cli: OrcaClient, snapshot: WorldSnapshot): Promise<v
     cursor = extractNextWorkerCursor(workers);
   }
 
-  applyWorktreePs(snapshot, worktrees);
+  const namedBots = applyWorktreePs(snapshot, worktrees);
   snapshot.runtime.connected = true;
   snapshot.runtime.reachable = true;
   snapshot.runtime.retryAfterSecs = null;
+  return namedBots;
 }
 
 function extractNextWorkerCursor(workers: Awaited<ReturnType<OrcaClient['orchestrationWorkerList']>>): string | null {
@@ -422,13 +582,14 @@ function extractNextWorkerCursor(workers: Awaited<ReturnType<OrcaClient['orchest
   return nextRaw;
 }
 
+/** Returns the ids of the bots it polled. */
 async function pollMediumTier(
   cli: OrcaClient,
   snapshot: WorldSnapshot,
   botCursor: number,
   allOnBoot: boolean
-): Promise<void> {
-  if (snapshot.botOrder.length === 0) return;
+): Promise<string[]> {
+  if (snapshot.botOrder.length === 0) return [];
 
   const targets: Array<{ id: string; name: string }> = [];
   if (allOnBoot) {
@@ -447,7 +608,7 @@ async function pollMediumTier(
     }
   }
 
-  if (targets.length === 0) return;
+  if (targets.length === 0) return [];
   if (cli.isStopped()) throw new OrcaCliError('stopped', 'Poller stopped');
 
   type BotFetchPair = {
@@ -535,4 +696,5 @@ async function pollMediumTier(
       }
     }
   }
+  return targets.map((target) => target.id);
 }

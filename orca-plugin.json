@@ -278,6 +278,13 @@
         ],
         "default": "auto",
         "description": "Enable automatic office Boss Raid encounters and canvas rendering (set to off to suppress boss raid spawning and rendering)."
+      },
+      {
+        "key": "showPairedMachines",
+        "title": "Show Paired Machines",
+        "type": "boolean",
+        "default": true,
+        "description": "Show bots that run on paired machines, each with a badge naming its machine. What they are doing is not available here, so they appear as remote / unknown."
       }
     ]
   }

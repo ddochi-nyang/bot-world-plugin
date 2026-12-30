@@ -739,7 +739,9 @@ export type BotActivityStatus =
   | { kind: 'WaitingAnswer' }
   | { kind: 'Working'; tool: string | null }
   | { kind: 'Error'; message: string | null }
-  | { kind: 'Idle' };
+  | { kind: 'Idle' }
+  /** A bot on a paired computer: Orca lists it, but not what it is doing. */
+  | { kind: 'Unknown' };
 
 export function botStatusLabel(status: BotActivityStatus, locale: UiLocale = 'en'): string {
   if (locale === 'zh') {
@@ -758,6 +760,8 @@ export function botStatusLabel(status: BotActivityStatus, locale: UiLocale = 'en
         return '出错';
       case 'Idle':
         return '空闲';
+      case 'Unknown':
+        return '远程 / 未知';
     }
   }
   if (locale === 'ko') {
@@ -776,6 +780,8 @@ export function botStatusLabel(status: BotActivityStatus, locale: UiLocale = 'en
         return '오류';
       case 'Idle':
         return '대기 중';
+      case 'Unknown':
+        return '원격 / 알 수 없음';
     }
   }
   switch (status.kind) {
@@ -793,12 +799,25 @@ export function botStatusLabel(status: BotActivityStatus, locale: UiLocale = 'en
       return 'Error';
     case 'Idle':
       return 'Idle';
+    case 'Unknown':
+      return 'Remote / unknown';
   }
 }
 
 export function botStatusLabelKo(status: BotActivityStatus): string {
   return botStatusLabel(status, 'ko');
 }
+
+/** The paired computer a remote bot runs on, as the UI shows it. */
+export type BotMachine = {
+  /** Position in the list, from 0. Picks the badge colour and the Redact Mode alias. */
+  index: number;
+  name: string;
+  /** Short form of the name for badges, such as `MBP`. */
+  tag: string;
+  /** False when the computer did not answer the last check and its bots are from an earlier one. */
+  reachable: boolean;
+};
 
 export type BotState = {
   id: string;
@@ -814,6 +833,8 @@ export type BotState = {
   terminalHandle?: string | null;
   needsYouCount: number;
   activeWorkerCount: number;
+  /** Set only on bots that run on a paired computer. */
+  machine?: BotMachine;
 };
 
 export type WorkerLiveness = 'Live' | 'Exited' | 'Unverifiable';
