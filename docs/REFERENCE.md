@@ -1,6 +1,6 @@
 [English README](../README.md) · [한국어 README](../README.ko.md) · [中文 README](../README.zh-CN.md) · **Full Reference**
 
-# Bot World Technical Reference (`v1.2.0`)
+# Bot World Technical Reference (`v1.3.0`)
 
 Complete reference for plugin settings, keyboard shortcuts, Bot RPG mechanics, security architecture, verification commands, and release history.
 
@@ -117,6 +117,14 @@ Bot World is built as a **read-only-by-default**, zero-egress plugin with strict
 | `agent:read` | Reads live bot, chat, worktree, orchestration, and automation snapshots. |
 | `workspace:write` | Used exclusively for 1-click teleport (`terminal.focus` and `workspace.open`) on `↗ Terminal` / `↗ Workspace` clicks and Quick Send / Needs You fallback focus — never writes files or workspace config. |
 | `notifications:show` | Used exclusively for opt-in OS notifications (`desktopNotifications: false` by default) when a bot enters `Needs You`, `Error`, or `Stuck Watchdog`. |
+| `history:read` | Reads `agent.listSessions` (with a 60-second cooldown cache) to aggregate strictly de-identified 24h/7d session, message, and token integers — never stores or forwards `sessionId`, `title`, `branch`, or paths; collapses unknown agents outside the 26-agent whitelist to `'other'`; stops retrying on `capability_denied`/`not_permitted`; keeps payloads `< 2 KiB` with `truncated` indication; and supports an early refresh once `snapshot.bots` becomes non-empty after an empty-bot initial fetch. |
+
+> **Upgrade note (`v1.2.0` → `v1.3.0`)**: Because `v1.3.0` adds `history:read` and the observe-only `agent.tool.after` hook, Orca prompts users for a one-time permission re-approval upon upgrading from `v1.2.0`.
+
+### Observe-Only Hooks & Native Export APIs
+
+- **`agent.tool.after` (`contributes.hooks`)**: Registered synchronously as an observe-only hook (no `onError`, zero blocking). Ignores `event.input` and `event.output` completely, maps `event.tool` strictly to coarse category labels (`read`, `edit`, `bash`, `search`, `test`, `web`, `git`, `mcp`, `tool`) for matched local bots or active sub-workers (15s TTL, `MAX_TOOL_ACTIVITY_ENTRIES = 64`), clears cleanly on rebaseline and bot deletion, and displays safe category badges in both normal and Redact Mode (`en` / `ko` / `zh`).
+- **Native Save Dialog (`orca.files.saveAs`)**: `shared/file-export.ts` (`saveFileWithFallback`) sanitizes filenames with `sanitizeExportFilename` (stripping path separators, `..`, control chars, Windows reserved characters/device names, capping to 120 chars with surrogate-pair-safe truncation), uses Orca's native save dialog on user-gesture exports for PNG Photo Cards (`P`), Creator Studio `.botworld-pack.json` packs (`U`), and 24h Digest / Standup `.md` reports (`I`), keeps user cancellations silent without `<a download>` fallback, shows error toasts only on actual save failures, and falls back to `<a download>` only when `files.saveAs` is unavailable or unsupported.
 
 ### Runtime & Storage Guards
 
@@ -158,9 +166,21 @@ orca plugin check . --json
 orca plugin test . --json
 ```
 
+For headless environments without the Orca desktop binary (such as read-only GitHub Actions CI across Linux and Windows), run the standalone Node.js 22 verification suite (`scripts/ci-check.mjs` runs manifest validation, static security scan, and Node 22 unit tests via `stripTypeScriptTypes`, while full TypeScript type checking and frame bundle load verification run via `orca plugin validate` and `orca plugin check`):
+
+```sh
+node scripts/ci-check.mjs
+```
+
 ---
 
-## Release History (`v0.1.0` → `v1.2.0`)
+## Release History (`v0.1.0` → `v1.3.0`)
+
+- **`v1.3.0`**: **Orca 1.4.248+ APIs (`agent.tool.after`, `history:read`, `files.saveAs`) & Read-Only Cross-Platform CI** —
+  - **Observe-only `agent.tool.after` hook**: Added synchronous zero-delay tool activity classification (`src/tool-activity.ts`) mapping `event.tool` strictly to coarse categories (`read`, `edit`, `bash`, `search`, `test`, `web`, `git`, `mcp`, `tool`) with 15s TTL, `MAX_TOOL_ACTIVITY_ENTRIES = 64` cap, zero `input`/`output` access, `rebaselineSeq` + bot-deletion cleanup in `src/poller.ts` / `src/worker.ts`, Redact-safe localization (`en`/`ko`/`zh`), and local-only isolation.
+  - **`history:read` (`agent.listSessions`) session & token digest**: Added 60s-cooldown de-identified aggregation (`src/session-metrics.ts`) for 24h/7d session, message, and token totals plus by-agent (26-agent whitelist with `'other'` fallback) and by-local-bot breakdown, keeping `sessionMetrics` `< 2 KiB`, disabling retries on `capability_denied`/`not_permitted`, supporting one-time early refresh after an empty-bot start, and surfacing `truncated: true` notices and Redact aliases in `shared/office-report.ts`.
+  - **Native `orca.files.saveAs` export**: Added shared `saveFileWithFallback` and `sanitizeExportFilename` (`shared/file-export.ts`, UTF-16 surrogate-pair-safe 120-char cap) across PNG Photo Cards (`shared/photo-card.ts`), Creator Studio `.botworld-pack.json` packs (`shared/creator-studio.ts`), and 24h Digest / Standup `.md` (`Save .md`) with silent cancellation and failure toast feedback (`en`/`ko`/`zh`).
+  - **Read-only GitHub Actions CI & Windows line-ending support**: Added `.github/workflows/ci.yml` (`ubuntu-latest` + `windows-latest`, Node 22, `permissions: contents: read`, SHA-pinned `actions/checkout` and `actions/setup-node`, `timeout-minutes: 10`), standalone `scripts/ci-check.mjs` + `scripts/ts-loader.mjs` + `scripts/orca-testing-shim.mjs`, and `.gitattributes` LF normalization.
 
 - **`v1.2.0`**: **Paired Machines Multi-Host Display (`#7`), Simplified Chinese UI (`#4`) & Chinese README (`#3`), plus Post-Merge Hardening** — added `showPairedMachines` (default `true`) displaying paired server/client bots with colored machine badges (`Remote / unknown`), offline server retention, strict local-only isolation (excluding paired bots from Quick Send/Needs You/XP/events/reports/timeline), and Redact Mode `Machine #N` / `기기 #N` / `设备 #N` masking; added full Simplified Chinese (`zh`) UI localization (`language`: `auto`/`en`/`ko`/`zh`) and `README.zh-CN.md`; and hardened polling/UI edge cases:
   - Preserved newer `worktree ps` local `botOrder`, names, and unpaused states when an older `bot list` resolves late (avoiding transient disappearance and fake `BotPaused` events).

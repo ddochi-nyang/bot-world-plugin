@@ -10,6 +10,7 @@ import {
   toPlainSafeRecord,
 } from '../src/types.ts';
 import { clearChildren, el } from './dom.ts';
+import { type FileSaveStatus, saveFileWithFallback } from './file-export.ts';
 import { getBotRedactedAlias, orderedSnapshotBotIds } from './filter.ts';
 import { tStrings } from './i18n.ts';
 import { labelWithMachine } from './machine-badge.ts';
@@ -295,38 +296,17 @@ export function buildCreatorPackFilename(packName: string): string {
   return `${slug || 'bot-world-pack'}.botworld-pack.json`;
 }
 
-export function downloadCreatorPack(pack: BotWorldCreatorPack): { ok: boolean; filename?: string } {
-  if (typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined') {
-    return { ok: false };
-  }
+export async function downloadCreatorPack(
+  pack: BotWorldCreatorPack
+): Promise<{ ok: boolean; status: FileSaveStatus; filename?: string }> {
   const filename = buildCreatorPackFilename(pack.packName);
   const json = `${JSON.stringify(pack, null, 2)}\n`;
-  let url: string | null = null;
-  let anchor: HTMLAnchorElement | null = null;
-  try {
-    const blob = new Blob([json], { type: 'application/json' });
-    url = URL.createObjectURL(blob);
-    anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = filename;
-    anchor.className = 'bw-sr-only';
-    document.body.appendChild(anchor);
-    anchor.click();
-    return { ok: true, filename };
-  } catch {
-    return { ok: false };
-  } finally {
-    if (anchor && anchor.parentNode) {
-      anchor.parentNode.removeChild(anchor);
-    }
-    if (url) {
-      try {
-        URL.revokeObjectURL(url);
-      } catch {
-        // Ignore revoke failure
-      }
-    }
-  }
+  const res = await saveFileWithFallback({
+    suggestedName: filename,
+    mimeType: 'application/json',
+    data: json,
+  });
+  return res.ok ? { ok: true, status: res.status, filename } : { ok: false, status: res.status };
 }
 
 export type SanitizeUploadResult =

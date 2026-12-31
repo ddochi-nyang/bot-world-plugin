@@ -12,6 +12,7 @@ import {
   type StuckAlert,
   type TeamZone,
   type ThemeId,
+  type ToolActivitiesMap,
   type UiLocale,
   type WeatherKind,
   type WeatherMode,
@@ -370,6 +371,7 @@ export type StageRenderInput = {
   customBackground?: string | null;
   customAvatars?: Readonly<Record<string, string>>;
   stuckAlerts?: readonly StuckAlert[];
+  toolActivities?: ToolActivitiesMap | null;
   bossRaid?: BossRaidEngine | null;
   bossRaidSuppressed?: boolean;
   gitTheater?: GitTheaterEngine | null;
@@ -1260,6 +1262,7 @@ export class StageRenderer {
       rpgLevel: number | null;
       machine: BotMachine | null;
       stuckMinutes: number | null;
+      toolActivityLabel: string | null;
     };
 
     type WorkerOverlay = {
@@ -1270,6 +1273,7 @@ export class StageRenderer {
       screenY: number;
       spriteRect: Rect;
       dimmed: boolean;
+      toolActivityLabel: string | null;
     };
 
     type DeskMiniProp = {
@@ -1282,6 +1286,7 @@ export class StageRenderer {
     };
 
     const stuckByBot = stuckAlertByBotMap(input.stuckAlerts ?? []);
+    const activeToolActivities = !input.replay?.isReplay ? (input.toolActivities ?? null) : null;
 
     const actors: ActorRenderItem[] = [];
     const botOverlays: BotOverlay[] = [];
@@ -1386,6 +1391,16 @@ export class StageRenderer {
           : null;
 
       const stuckAlert = stuckByBot.get(bot.id);
+      const botToolEntry =
+        !bot.machine &&
+        activeToolActivities?.bots &&
+        Object.hasOwn(activeToolActivities.bots, bot.id)
+          ? activeToolActivities.bots[bot.id]
+          : undefined;
+      const toolActivityLabel =
+        botToolEntry && Object.hasOwn(s.toolCategoryLabels, botToolEntry.toolKind)
+          ? s.toolCategoryLabels[botToolEntry.toolKind]
+          : null;
       botOverlays.push({
         botId: bot.id,
         name: cleanName,
@@ -1402,6 +1417,7 @@ export class StageRenderer {
         rpgLevel: rpgProf ? rpgProf.level : null,
         machine: bot.machine ? visibleMachine(bot.machine, redactMode, locale) : null,
         stuckMinutes: stuckAlert ? stuckAlert.elapsedMinutes : null,
+        toolActivityLabel,
       });
 
       const hasVisibleWorker =
@@ -1475,6 +1491,15 @@ export class StageRenderer {
       const badgeProvider = redactMode
         ? s.workerNumbered(redactedWorkerBadgeIdx++)
         : shortProvider(scrubAll(worker.provider));
+      const wToolEntry =
+        activeToolActivities?.workers &&
+        Object.hasOwn(activeToolActivities.workers, worker.dispatchId)
+          ? activeToolActivities.workers[worker.dispatchId]
+          : undefined;
+      const wToolActivityLabel =
+        wToolEntry && Object.hasOwn(s.toolCategoryLabels, wToolEntry.toolKind)
+          ? s.toolCategoryLabels[wToolEntry.toolKind]
+          : null;
       workerOverlays.push({
         provider: badgeProvider,
         activity: scrubAll(worker.activity),
@@ -1483,6 +1508,7 @@ export class StageRenderer {
         screenY: wy,
         spriteRect: wb,
         dimmed: workerDimmed,
+        toolActivityLabel: wToolActivityLabel,
       });
     }
 
@@ -1523,6 +1549,15 @@ export class StageRenderer {
       const badgeProvider = redactMode
         ? s.workerNumbered(redactedWorkerBadgeIdx++)
         : shortProvider(scrubAll(meta.provider));
+      const wToolEntry =
+        activeToolActivities?.workers &&
+        Object.hasOwn(activeToolActivities.workers, meta.dispatchId)
+          ? activeToolActivities.workers[meta.dispatchId]
+          : undefined;
+      const wToolActivityLabel =
+        wToolEntry && Object.hasOwn(s.toolCategoryLabels, wToolEntry.toolKind)
+          ? s.toolCategoryLabels[wToolEntry.toolKind]
+          : null;
       workerOverlays.push({
         provider: badgeProvider,
         activity: scrubAll(meta.activity),
@@ -1531,6 +1566,7 @@ export class StageRenderer {
         screenY: wy,
         spriteRect: wb,
         dimmed: motionDimmed,
+        toolActivityLabel: wToolActivityLabel,
       });
     }
 
@@ -1881,6 +1917,23 @@ export class StageRenderer {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(label, left + estW * 0.5, top + estH * 0.5);
+      if (w.toolActivityLabel) {
+        const toolText = `⚡ ${w.toolActivityLabel}`;
+        ctx.font = `600 ${Math.round(8.5 * uiScale)}px ${CANVAS_FONT_FAMILY}`;
+        const tW = Math.max(44 * uiScale, Math.min(130 * uiScale, ctx.measureText(toolText).width + 12 * uiScale));
+        const tH = 15 * uiScale;
+        const tLeft = Math.max(bgLeft + 4, Math.min(bgRight - tW - 4, left + estW * 0.5 - tW * 0.5));
+        const tTop = Math.max(bgTop + 4, top - tH - 3 * uiScale);
+        drawRoundedRect(ctx, tLeft, tTop, tW, tH, 6 * uiScale);
+        ctx.fillStyle = 'rgba(12, 74, 110, 0.94)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.8)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fillText(truncateTextToWidth(ctx, toolText, tW - 8), tLeft + tW * 0.5, tTop + tH * 0.5);
+        obstacles.push([tLeft, tTop, tW, tH]);
+      }
       ctx.restore();
       obstacles.push([left, top, estW, estH]);
     }
@@ -1945,6 +1998,36 @@ export class StageRenderer {
           top + (calloutH - 2) * 0.5
         );
         obstacles.push([left, top, boxW, calloutH]);
+      }
+
+      if (overlay.toolActivityLabel) {
+        const toolText = `⚡ ${overlay.toolActivityLabel}`;
+        ctx.font = `600 ${Math.round(8.5 * npScale)}px ${CANVAS_FONT_FAMILY}`;
+        const toolW = Math.max(
+          48 * npScale,
+          Math.min(138 * npScale, ctx.measureText(toolText).width + 12 * npScale)
+        );
+        const toolH = 16 * npScale;
+        const anchorBaseY = overlay.isMvp
+          ? Math.max(bgTop + 3, overlay.spriteTopY - 19 * npScale)
+          : top;
+        const toolX = Math.max(bgLeft + 4, Math.min(bgRight - toolW - 4, overlay.screenX - toolW * 0.5));
+        const toolY = Math.max(bgTop + 3, anchorBaseY - toolH - 3 * npScale);
+        drawRoundedRect(ctx, toolX, toolY, toolW, toolH, 7 * npScale);
+        ctx.fillStyle = 'rgba(12, 74, 110, 0.94)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = '#e0f2fe';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(
+          truncateTextToWidth(ctx, toolText, toolW - 8),
+          toolX + toolW * 0.5,
+          toolY + toolH * 0.52
+        );
+        obstacles.push([toolX, toolY, toolW, toolH]);
       }
 
       const pillTop = top + calloutH + spacerH;

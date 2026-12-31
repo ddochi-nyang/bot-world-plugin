@@ -5,6 +5,8 @@ import {
   type BotRpgProfile,
   type DailyTrendPoint,
   type DeskPropId,
+  type SessionAgentSummary,
+  type SessionMetricsSummary,
   type StuckAlert,
   type UiLocale,
   type WorldEvent,
@@ -17,6 +19,7 @@ import { getLastSevenDaysTrend, mergeEventsIntoWeeklyTrend } from '../src/weekly
 import { createEmptyBossRaidStats, sanitizeBossRaidStats } from './boss-raid.ts';
 import { propEmoji, rpgTitleForLevel } from './bot-rpg.ts';
 import { clearChildren, el } from './dom.ts';
+import { type SaveFileResult, saveFileWithFallback } from './file-export.ts';
 import { getBotRedactedAlias, orderedSnapshotBotIds } from './filter.ts';
 import { formatTimeHms, tStrings } from './i18n.ts';
 import {
@@ -68,6 +71,29 @@ export type OfficeReportStandupBot = {
   activeTask: string | null;
 };
 
+export type OfficeReportSessionBot = {
+  botId: string;
+  botName: string;
+  sessions24h: number;
+  sessions7d: number;
+  tokens24h: number;
+  tokens7d: number;
+  runningCount: number;
+};
+
+export type OfficeReportSessionMetrics = {
+  sessions24h: number;
+  sessions7d: number;
+  messages24h: number;
+  messages7d: number;
+  tokens24h: number;
+  tokens7d: number;
+  runningCount: number;
+  truncated: boolean;
+  byAgent: SessionAgentSummary[];
+  byBot: OfficeReportSessionBot[];
+};
+
 export type OfficeReport = {
   redacted?: boolean;
   windowHours: number;
@@ -88,7 +114,40 @@ export type OfficeReport = {
   topRpgBots?: OfficeReportRpgBot[];
   standupBots?: OfficeReportStandupBot[];
   bossRaidStats?: BossRaidStats;
+  sessionMetrics?: OfficeReportSessionMetrics | null;
 };
+
+export function formatCompactTokens(tokens: number): string {
+  const n = Math.max(0, Math.trunc(Number.isFinite(tokens) ? tokens : 0));
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
+}
+
+export function buildOfficeReportFilename(
+  kind: 'digest' | 'standup',
+  timestampMs: number = Date.now()
+): string {
+  const ts = Number.isFinite(timestampMs) && timestampMs > 0 ? timestampMs : Date.now();
+  const d = new Date(ts);
+  const yyyy = String(d.getFullYear());
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `bot-world-${kind}-${yyyy}${mm}${dd}-${hh}${min}.md`;
+}
+
+export async function saveReportMarkdown(
+  markdown: string,
+  filename: string
+): Promise<SaveFileResult> {
+  return saveFileWithFallback({
+    suggestedName: filename,
+    mimeType: 'text/markdown;charset=utf-8',
+    data: markdown,
+  });
+}
 
 const HOUR_MS = 3600_000;
 const REPORT_WINDOW_HOURS = 24;
@@ -155,6 +214,7 @@ export function buildOfficeReport(
     rpgProfiles?: Readonly<Record<string, BotRpgProfile>>;
     stuckAlerts?: readonly StuckAlert[];
     bossRaidStats?: BossRaidStats;
+    sessionMetrics?: SessionMetricsSummary | null;
   }
 ): OfficeReport {
   const s = tStrings(opts.locale);
@@ -449,6 +509,44 @@ export function buildOfficeReport(
       a.botName.localeCompare(b.botName)
   );
 
+  let sessionMetrics: OfficeReportSessionMetrics | null = null;
+  if (opts.sessionMetrics && typeof opts.sessionMetrics === 'object') {
+    const sm = opts.sessionMetrics;
+    const byBot: OfficeReportSessionBot[] = [];
+    for (const [botId, b] of Object.entries(sm.byBot ?? {})) {
+      if (!isSafeKey(botId) || !b) continue;
+      const bot = Object.hasOwn(snapshot.bots, botId) ? snapshot.bots[botId] : undefined;
+      if (bot?.machine) continue;
+      const botName = opts.redactMode
+        ? getBotRedactedAlias(botId, snapshot, opts.locale)
+        : bot
+          ? scrubAll(bot.name)
+          : s.botGeneric;
+      byBot.push({
+        botId,
+        botName,
+        sessions24h: b.sessions24h,
+        sessions7d: b.sessions7d,
+        tokens24h: b.tokens24h,
+        tokens7d: b.tokens7d,
+        runningCount: b.runningCount,
+      });
+    }
+    byBot.sort((a, b) => b.tokens7d - a.tokens7d || b.sessions7d - a.sessions7d || a.botName.localeCompare(b.botName));
+    sessionMetrics = {
+      sessions24h: sm.sessions24h,
+      sessions7d: sm.sessions7d,
+      messages24h: sm.messages24h,
+      messages7d: sm.messages7d,
+      tokens24h: sm.tokens24h,
+      tokens7d: sm.tokens7d,
+      runningCount: sm.runningCount,
+      truncated: Boolean(sm.truncated),
+      byAgent: (sm.byAgent ?? []).slice(0, 8),
+      byBot: byBot.slice(0, 8),
+    };
+  }
+
   return {
     redacted: opts.redactMode,
     windowHours: REPORT_WINDOW_HOURS,
@@ -471,6 +569,7 @@ export function buildOfficeReport(
     bossRaidStats: opts.bossRaidStats
       ? sanitizeBossRaidStats(opts.bossRaidStats, nowMs)
       : createEmptyBossRaidStats(nowMs),
+    sessionMetrics,
   };
 }
 
@@ -571,6 +670,56 @@ export function formatReportMarkdown(
       raid.bestStreak
     )}`
   );
+
+  if (report.sessionMetrics) {
+    const sm = report.sessionMetrics;
+    lines.push('');
+    lines.push(`## ${s.reportSectionSessions}`);
+    if (sm.sessions7d === 0 && sm.runningCount === 0) {
+      lines.push(`- ${s.reportSessionsNone}`);
+    } else {
+      lines.push(
+        `- ${s.reportSessionsSummary(
+          sm.sessions24h,
+          sm.sessions7d,
+          formatCompactTokens(sm.tokens24h),
+          formatCompactTokens(sm.tokens7d),
+          sm.messages24h,
+          sm.runningCount
+        )}`
+      );
+      if (sm.byAgent.length > 0) {
+        const agentSummary = sm.byAgent
+          .map((a) =>
+            s.reportSessionsEntry(
+              scrubAll(a.agent),
+              a.sessions24h,
+              a.sessions7d,
+              formatCompactTokens(a.tokens7d)
+            )
+          )
+          .join(' · ');
+        lines.push(`- **${s.reportSessionsByAgentLabel}**: ${agentSummary}`);
+      }
+      if (sm.byBot.length > 0) {
+        const botSummary = sm.byBot
+          .map((b) => {
+            const name = needsFallbackMask ? s.botGeneric : scrubAll(b.botName);
+            return s.reportSessionsEntry(
+              name,
+              b.sessions24h,
+              b.sessions7d,
+              formatCompactTokens(b.tokens7d)
+            );
+          })
+          .join(' · ');
+        lines.push(`- **${s.reportSessionsByBotLabel}**: ${botSummary}`);
+      }
+      if (sm.truncated) {
+        lines.push(`- _${s.reportSessionsTruncatedNote}_`);
+      }
+    }
+  }
 
   return lines.join('\n');
 }
@@ -678,6 +827,8 @@ export function renderOfficeReportModal(
     standupCopied?: boolean;
     onCopyMarkdown: () => void;
     onCopyStandupMarkdown?: () => void;
+    onSaveMarkdown?: () => void;
+    onSaveStandupMarkdown?: () => void;
     onClose: () => void;
   }
 ): void {
@@ -913,7 +1064,95 @@ export function renderOfficeReportModal(
     )
   );
 
+  const sessionsSection = report.sessionMetrics
+    ? el(
+        'div',
+        { className: 'bw-section' },
+        el('div', { className: 'bw-section-title' }, s.reportSectionSessions),
+        report.sessionMetrics.sessions7d === 0 && report.sessionMetrics.runningCount === 0
+          ? el('div', { className: 'bw-muted-note' }, s.reportSessionsNone)
+          : el(
+              'div',
+              { className: 'bw-card bw-report-sessions-card' },
+              el(
+                'div',
+                { className: 'bw-card-text' },
+                s.reportSessionsSummary(
+                  report.sessionMetrics.sessions24h,
+                  report.sessionMetrics.sessions7d,
+                  formatCompactTokens(report.sessionMetrics.tokens24h),
+                  formatCompactTokens(report.sessionMetrics.tokens7d),
+                  report.sessionMetrics.messages24h,
+                  report.sessionMetrics.runningCount
+                )
+              ),
+              report.sessionMetrics.byAgent.length > 0
+                ? el(
+                    'div',
+                    { className: 'bw-card-sub' },
+                    `${s.reportSessionsByAgentLabel}: ${report.sessionMetrics.byAgent
+                      .map((a) =>
+                        s.reportSessionsEntry(
+                          scrubAll(a.agent),
+                          a.sessions24h,
+                          a.sessions7d,
+                          formatCompactTokens(a.tokens7d)
+                        )
+                      )
+                      .join(' · ')}`
+                  )
+                : null,
+              report.sessionMetrics.byBot.length > 0
+                ? el(
+                    'div',
+                    { className: 'bw-card-sub' },
+                    `${s.reportSessionsByBotLabel}: ${report.sessionMetrics.byBot
+                      .map((b) =>
+                        s.reportSessionsEntry(
+                          needsFallbackMask ? s.botGeneric : scrubAll(b.botName),
+                          b.sessions24h,
+                          b.sessions7d,
+                          formatCompactTokens(b.tokens7d)
+                        )
+                      )
+                      .join(' · ')}`
+                  )
+                : null,
+              report.sessionMetrics.truncated
+                ? el('div', { className: 'bw-card-sub' }, s.reportSessionsTruncatedNote)
+                : null
+            )
+      )
+    : null;
+
   const standupMd = formatStandupMarkdown(report, { redactMode, locale: opts.locale });
+  const standupActions: HTMLElement[] = [];
+  if (opts.onCopyStandupMarkdown) {
+    standupActions.push(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: opts.standupCopied ? 'bw-btn bw-btn-active bw-btn-xs' : 'bw-btn bw-btn-xs',
+          onClick: opts.onCopyStandupMarkdown,
+        },
+        opts.standupCopied ? s.reportCopied : s.reportCopyStandup
+      )
+    );
+  }
+  if (opts.onSaveStandupMarkdown) {
+    standupActions.push(
+      el(
+        'button',
+        {
+          type: 'button',
+          className: 'bw-btn bw-btn-xs',
+          onClick: opts.onSaveStandupMarkdown,
+        },
+        s.reportSaveMarkdown
+      )
+    );
+  }
   const standupSection = el(
     'div',
     { className: 'bw-section' },
@@ -921,16 +1160,8 @@ export function renderOfficeReportModal(
       'div',
       { className: 'bw-section-title-row' },
       el('div', { className: 'bw-section-title' }, s.reportStandupPreviewTitle),
-      opts.onCopyStandupMarkdown
-        ? el(
-            'button',
-            {
-              type: 'button',
-              className: opts.standupCopied ? 'bw-btn bw-btn-active bw-btn-xs' : 'bw-btn bw-btn-xs',
-              onClick: opts.onCopyStandupMarkdown,
-            },
-            opts.standupCopied ? s.reportCopied : s.reportCopyStandup
-          )
+      standupActions.length > 0
+        ? el('div', { className: 'bw-toolbar-group' }, ...standupActions)
         : null
     ),
     el('pre', { className: 'bw-standup-preview' }, standupMd)
@@ -974,6 +1205,17 @@ export function renderOfficeReportModal(
               opts.standupCopied ? s.reportCopied : s.reportCopyStandup
             )
           : null,
+        opts.onSaveMarkdown
+          ? el(
+              'button',
+              {
+                type: 'button',
+                className: 'bw-btn',
+                onClick: opts.onSaveMarkdown,
+              },
+              s.reportSaveMarkdown
+            )
+          : null,
         el(
           'button',
           {
@@ -1005,6 +1247,7 @@ export function renderOfficeReportModal(
     badgesSection,
     rpgSection,
     raidSection,
+    sessionsSection,
     topBotsSection,
     hourlyChart,
     weeklyChart,

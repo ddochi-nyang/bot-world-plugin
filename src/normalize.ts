@@ -562,7 +562,11 @@ function resolveChildParentBot(
 }
 
 /** Returns the ids of the bots it names. There are none when Orca could not read them. */
-export function applyWorktreePs(snapshot: WorldSnapshot, env: CliEnvelope<unknown>): string[] {
+export function applyWorktreePs(
+  snapshot: WorldSnapshot,
+  env: CliEnvelope<unknown>,
+  outWorkspaceBots?: Map<string, string>
+): string[] {
   applyRuntimeMeta(snapshot, env._meta?.runtimeId ?? null);
   const res = asObj(env.result);
   if (!res) return [];
@@ -589,10 +593,12 @@ export function applyWorktreePs(snapshot: WorldSnapshot, env: CliEnvelope<unknow
     const hostId = asStr(wt.hostId);
     if (hostId && hostId.startsWith('runtime:')) continue;
     const worktreeId = asStr(wt.worktreeId);
+    const workspaceId = asStr(wt.workspaceId);
     const wtBot = asStr(wt.bot);
     const botHome = asBool(wt.botHome);
-    if (worktreeId && wtBot) {
-      worktreeBot.set(worktreeId, wtBot);
+    if (wtBot) {
+      if (worktreeId) worktreeBot.set(worktreeId, wtBot);
+      if (workspaceId) worktreeBot.set(workspaceId, wtBot);
     }
 
     for (const rawAgent of asArray(wt.agents)) {
@@ -659,6 +665,14 @@ export function applyWorktreePs(snapshot: WorldSnapshot, env: CliEnvelope<unknow
 
   resolveWorkerParents(snapshot);
   recomputeBotStatuses(snapshot, parentAgentsByBot);
+  if (outWorkspaceBots) {
+    for (const [wsId, botName] of worktreeBot) {
+      const botId = findBotIdByName(snapshot, botName);
+      if (botId && isSafeKey(wsId)) {
+        outWorkspaceBots.set(wsId, botId);
+      }
+    }
+  }
   return namedBots;
 }
 

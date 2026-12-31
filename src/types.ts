@@ -1090,6 +1090,62 @@ export type DailyTrendPoint = {
   collaborations: number;
 };
 
+export type ToolActivityCategory =
+  | 'read'
+  | 'edit'
+  | 'bash'
+  | 'search'
+  | 'test'
+  | 'web'
+  | 'git'
+  | 'mcp'
+  | 'tool';
+
+export type ToolActivityEntry = {
+  toolKind: ToolActivityCategory;
+  at: number;
+  agent: string;
+};
+
+export type ToolActivitiesMap = {
+  bots: Record<string, ToolActivityEntry>;
+  workers: Record<string, ToolActivityEntry>;
+};
+
+export type SessionAgentSummary = {
+  agent: string;
+  sessions24h: number;
+  sessions7d: number;
+  messages24h: number;
+  messages7d: number;
+  tokens24h: number;
+  tokens7d: number;
+  runningCount: number;
+};
+
+export type SessionBotSummary = {
+  botId: string;
+  sessions24h: number;
+  sessions7d: number;
+  tokens24h: number;
+  tokens7d: number;
+  runningCount: number;
+};
+
+export type SessionMetricsSummary = {
+  capturedAtMs: number;
+  sessions24h: number;
+  sessions7d: number;
+  messages24h: number;
+  messages7d: number;
+  tokens24h: number;
+  tokens7d: number;
+  runningCount: number;
+  truncated: boolean;
+  byAgent: SessionAgentSummary[];
+  byBot: Record<string, SessionBotSummary>;
+};
+
 export type DeliveryMode = 'direct' | 'fallback_chat_copy' | 'demo';
 
 export type SafeDeliveryFailureCode =
@@ -1200,4 +1256,6 @@ export type BotWorldStatePayload = {
   languageSetting: LanguageSetting;
   weeklyTrend?: DailyTrendPoint[];
   creatorUpdatedAtMs?: number;
+  toolActivities?: ToolActivitiesMap;
+  sessionMetrics?: SessionMetricsSummary | null;
 };

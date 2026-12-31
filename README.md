@@ -4,7 +4,7 @@
 
 **Turn your Orca bots and live sub-workers into a living isometric office, Pocket Pet terrarium, Broadcast Chroma Bar, and local Bot RPG — read-only by default, with zero external network calls.**
 
-![Version 1.2.0](https://img.shields.io/badge/version-1.2.0-2563eb) ![Orca >= 1.4.265](https://img.shields.io/badge/Orca-%3E%3D1.4.265-0f766e) ![License MIT](https://img.shields.io/badge/license-MIT-475569) ![Privacy First](https://img.shields.io/badge/privacy--first-zero%20external%20network-16a34a)
+![Version 1.3.0](https://img.shields.io/badge/version-1.3.0-2563eb) ![Orca >= 1.4.265](https://img.shields.io/badge/Orca-%3E%3D1.4.265-0f766e) ![License MIT](https://img.shields.io/badge/license-MIT-475569) ![Privacy First](https://img.shields.io/badge/privacy--first-zero%20external%20network-16a34a)
 
 ![Bot World live preview](assets/showcase/preview.gif)
 
@@ -21,6 +21,7 @@
    ```
 2. **Open a view**: Click **Bot World** in the Orca status bar (Sidebar Panel) or create **New File → New Bot World Board (`.botworld`)** for the full-screen 2-column stage and 24h timeline.
 3. **Preview instantly**: Click **Try Demo Office** on an empty workspace (or **Demo** in the toolbar) to test live animations, RPG props, Pocket Pet toys, Broadcast Chroma Bar, and Creator Studio with zero CLI writes.
+4. **Upgrading from `v1.2.0`**: `v1.3.0` adds the `history:read` capability and observe-only `agent.tool.after` hook, so Orca prompts for a one-time permission re-approval after updating.
 
 ## Highlights
 
@@ -47,7 +48,11 @@
   - Parallel CLI polling with unchanged-snapshot fingerprint IPC suppression and 12s inactive-UI backoff, plus `ResizeObserver`, `visibilitychange` pause, offscreen background cache, `DPR <= 2` cap, and 3-tier Pocket Pet throttling.
 - **Command & Ops Controls**
   - Opt-in **Needs You 1-Click Decision Reply** (`allowQuickSend` default `false`, instant in Demo) and **Stuck Bot Watchdog** (`stuckThresholdMin` default `15`m: desk `⏳` badge, detail banner, and 15m-cooldown Redact-safe OS alerts).
-  - One-click **Daily Standup Markdown Export** inside the 24h Office Digest (`I`).
+  - Live **Observe-Only Tool Activity Badges** (`agent.tool.after`): shows generalized activity labels (such as reading code, editing files, or running tests) on local bots and active sub-workers using a coarse category whitelist without ever reading or storing `input` or `output`.
+  - **24h / 7d Agent Sessions & Tokens** (`history:read` / `agent.listSessions`) and **Save `.md`** inside the 24h Office Digest (`I`): de-identified aggregate counts (zero `sessionId`/`title`/`branch`/path retention, 26-agent whitelist with `'other'` fallback, `truncated` notice when capped at 200 sessions) alongside one-click clipboard copy and native `.md` export.
+- **Native Save Dialogs & Read-Only CI**
+  - Uses Orca's native `files.saveAs` dialog with sanitized filenames (`sanitizeExportFilename`) for **PNG Photo Cards** (`P`), **Creator Studio `.botworld-pack.json`** packs (`U`), and **Office Digest / Standup `.md`** exports (`I`), keeping cancellations silent (no `<a download>` fallback) and showing error feedback only on actual save failures.
+  - Verified on every push/PR by read-only GitHub Actions CI (`ubuntu-latest` + `windows-latest`, Node 22, `permissions: contents: read`, SHA-pinned actions, and `scripts/ci-check.mjs`).
 - **Paired Machines & Multilingual UI (`en` / `ko` / `zh`)**
   - Show bots running on paired servers and clients (`showPairedMachines`, default `true`) with machine badges and `Remote / unknown` status, offline server retention, and strict local-only isolation (paired bots stay out of Quick Send/Needs You RPCs, XP, badges, collaboration links, reports, and stored timelines).
   - Full **English**, **한국어**, and **简体中文 (`zh`)** UI localization (`L` shortcut or `language` setting, `auto` follows Orca locale).
@@ -127,7 +132,7 @@ See [Full Shortcuts, Settings & Security Reference](./docs/REFERENCE.md) for all
 
 - **Read-Only & Opt-In Writes**: CLI polling uses a strict `assertAllowedSubcommand()` allowlist (`execFile`, `shell: false`, plus `windowsHide: true` on Windows), ignores remote `worktree ps` `runtime:` rows, and Git History Theater uses opaque `repoId` tokens with `assertAllowedGitArgs()` (`shell: false`, zero email placeholders). On Windows, `orca.exe` discovery trusts only fixed `%LOCALAPPDATA%`/`%ProgramFiles%` CLI paths (never `PATH` or env execution overrides) and `buildMinimalSafeEnv()` passes only a minimal Windows allowlist (`APPDATA`, `SystemRoot`, sanitized `PATH`, etc.) with `ORCA_*` blocked. Both `allowQuickSend` (Quick Send & 1-click `Needs You` replies via `orca agent send` with `orca bot chats open` + clipboard fallback, plus draft target-loss send lock) and `desktopNotifications` (`Needs You` / `Error` / `Stuck Watchdog`) default to `false`, and `workspace:write` is used solely for `terminal.focus` / `workspace.open` teleport and fallback focus. Paired machine bots are read solely from `bot list --json`, masked in **Redact Mode** (`Machine #N` / `기기 #N` / `设备 #N`) with bidi/invisible characters stripped, and rejected by Quick Send / Needs You / XP RPCs.
 - **Zero External Network**: Isolated custom editor frame (`frame: "isolated"`) with `connect-src 'none'`; all audio, particles, PNG photo cards, Creator Studio re-encoding, and XP storage run 100% locally.
-- **PII Scrubbing & Redact Mode**: Secrets, tokens, emails, cards, and 12-digit AWS account IDs are masked before storage or rendering; `botWorld.weeklyTrend`, `botWorld.rpg.v1`, `botWorld.creator.v1`, and `botWorld.raid.v1` enforce strict schemas with zero PII.
+- **PII Scrubbing & Redact Mode**: Secrets, tokens, emails, cards, and 12-digit AWS account IDs are masked before storage or rendering; `botWorld.weeklyTrend`, `botWorld.rpg.v1`, `botWorld.creator.v1`, and `botWorld.raid.v1` enforce strict schemas with zero PII. Observe-only `agent.tool.after` ignores `event.input` and `event.output` and forwards coarse category tags only (local bots only, Redact-safe). `history:read` (`agent.listSessions`) polls on a 60s cooldown, discards `sessionId`, `title`, `branch`, and path fields, collapses unknown agents outside the 26-agent whitelist to `'other'`, keeps `sessionMetrics` under `2 KiB` with `truncated` indication, and isolates paired machines. Native `files.saveAs` exports sanitize filenames via `sanitizeExportFilename` and trigger only on explicit user clicks.
 - **XSS-Safe DOM**: Built exclusively with `textContent` and `createTextNode` (zero `innerHTML` or `eval`).
 
 Full details: [Security & Permissions Reference](./docs/REFERENCE.md#security--permissions).

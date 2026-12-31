@@ -10,6 +10,7 @@ import {
   isWorkerActive,
 } from '../src/types.ts';
 import { resolveThemeName } from './assets-catalog.ts';
+import { type FileSaveStatus, type SaveFileResult, saveFileWithFallback } from './file-export.ts';
 import { localSnapshot } from './filter.ts';
 import { tStrings } from './i18n.ts';
 import { atmosphereIcon, weatherIcon } from './shortcuts.ts';
@@ -328,15 +329,9 @@ export function composePhotoCardCanvas(
 export async function downloadPhotoCardCanvas(
   canvas: HTMLCanvasElement,
   filename: string
-): Promise<boolean> {
-  if (
-    typeof document === 'undefined' ||
-    typeof URL === 'undefined' ||
-    typeof URL.createObjectURL !== 'function' ||
-    typeof URL.revokeObjectURL !== 'function' ||
-    typeof canvas.toBlob !== 'function'
-  ) {
-    return false;
+): Promise<SaveFileResult> {
+  if (typeof canvas.toBlob !== 'function') {
+    return { ok: false, status: 'failed', method: 'none' };
   }
 
   const blob = await new Promise<Blob | null>((resolve) => {
@@ -346,36 +341,32 @@ export async function downloadPhotoCardCanvas(
       resolve(null);
     }
   });
-  if (!blob) return false;
-
-  let objectUrl: string | null = null;
-  let anchor: HTMLAnchorElement | null = null;
-  try {
-    objectUrl = URL.createObjectURL(blob);
-    anchor = document.createElement('a');
-    anchor.href = objectUrl;
-    anchor.download = filename;
-    anchor.className = 'bw-sr-only';
-    document.body?.appendChild(anchor);
-    anchor.click();
-    return true;
-  } catch {
-    return false;
-  } finally {
-    if (anchor && anchor.parentNode) {
-      anchor.parentNode.removeChild(anchor);
-    }
-    if (objectUrl) {
-      URL.revokeObjectURL(objectUrl);
-    }
+  if (!blob) {
+    return { ok: false, status: 'failed', method: 'none' };
   }
+
+  let buffer: ArrayBuffer;
+  try {
+    buffer =
+      typeof blob.arrayBuffer === 'function'
+        ? await blob.arrayBuffer()
+        : await new Response(blob).arrayBuffer();
+  } catch {
+    return { ok: false, status: 'failed', method: 'none' };
+  }
+
+  return saveFileWithFallback({
+    suggestedName: filename,
+    mimeType: 'image/png',
+    data: buffer,
+  });
 }
 
 export async function capturePhotoCard(
   stageCanvas: HTMLCanvasElement,
   input: Parameters<typeof buildPhotoCardMetadata>[0],
   createCanvas?: (width: number, height: number) => HTMLCanvasElement
-): Promise<{ ok: boolean; filename: string; metadata: PhotoCardMetadata }> {
+): Promise<{ ok: boolean; status: FileSaveStatus; filename: string; metadata: PhotoCardMetadata }> {
   const ts =
     typeof input.timestampMs === 'number' && Number.isFinite(input.timestampMs) && input.timestampMs > 0
       ? input.timestampMs
@@ -386,8 +377,8 @@ export async function capturePhotoCard(
   const filename = buildPhotoCardFilename(input.themeId, ts);
   const card = composePhotoCardCanvas(stageCanvas, metadata, createCanvas);
   if (!card) {
-    return { ok: false, filename, metadata };
+    return { ok: false, status: 'failed', filename, metadata };
   }
-  const ok = await downloadPhotoCardCanvas(card, filename);
-  return { ok, filename, metadata };
+  const res = await downloadPhotoCardCanvas(card, filename);
+  return { ok: res.ok, status: res.status, filename, metadata };
 }

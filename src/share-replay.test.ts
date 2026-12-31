@@ -357,11 +357,12 @@ describe('Bot World v0.6.0 — Share & Replay+ + v0.5.0 Audit Refinements', () =
     assert.equal(filledTexts.some((t) => t.includes('SecretBotAlpha')), false);
 
     // Headless download safety (no document)
-    const headlessOk = await downloadPhotoCardCanvas(
+    const headlessRes = await downloadPhotoCardCanvas(
       cardCanvas,
       'bot-world-cozy_cafe-20261122-0905.png'
     );
-    assert.equal(headlessOk, false);
+    assert.equal(headlessRes.ok, false);
+    assert.equal(headlessRes.status, 'failed');
 
     // DOM download guarantees URL.revokeObjectURL and anchor removal in finally even when click() throws
     const dom = installFakeDom();
@@ -392,8 +393,9 @@ describe('Bot World v0.6.0 — Share & Replay+ + v0.5.0 Audit Refinements', () =
         }
         return el;
       };
-      const ok = await downloadPhotoCardCanvas(throwingCanvas, 'bot-world-test.png');
-      assert.equal(ok, false);
+      const res = await downloadPhotoCardCanvas(throwingCanvas, 'bot-world-test.png');
+      assert.equal(res.ok, false);
+      assert.equal(res.status, 'failed');
       assert.equal(createdCount, 1);
       assert.equal(revokedUrl, 'blob:bot-world-test-1');
       assert.equal(dom.body.childNodes.length, 0);
