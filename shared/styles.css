@@ -2692,3 +2692,12 @@ html.light .bw-rpg-level-pill {
   justify-content: flex-end;
   padding-top: 4px;
 }
+
+.bw-tool-live-chip {
+  color: #38bdf8;
+  font-weight: 600;
+}
+
+.bw-report-sessions-card {
+  gap: 4px;
+}

@@ -100,9 +100,11 @@ import {
 import { computeOfficeBadges } from '../shared/office-badges.ts';
 import {
   buildOfficeReport,
+  buildOfficeReportFilename,
   formatReportMarkdown,
   formatStandupMarkdown,
   renderOfficeReportModal,
+  saveReportMarkdown,
 } from '../shared/office-report.ts';
 import {
   computeStuckAlerts,
@@ -1638,6 +1640,8 @@ function syncOwnerRoamLoop(): void {
             customBackground: activeCreatorAssets().customBackground,
             customAvatars: activeCreatorAssets().customAvatars,
             stuckAlerts: activeStuckAlerts(snap, displayTimestampMs, redactMode, locale),
+            toolActivities:
+              !replay.isReplay && !isDemoMode() ? (state.payload.toolActivities ?? null) : null,
             bossRaid: activeRaidEngine(),
             bossRaidSuppressed: currentRaidSuppression() !== null,
             gitTheater: theaterEngine.isActive() ? theaterEngine : null,
@@ -1820,8 +1824,10 @@ async function triggerPhotoCardSnapshot(): Promise<void> {
     locale,
     timestampMs,
   });
-  if (res.ok) {
+  if (res.status === 'saved') {
     showStageToast(s.photoSavedToast);
+  } else if (res.status === 'failed') {
+    showStageToast(s.photoSaveFailedToast);
   }
 }
 
@@ -1981,6 +1987,7 @@ function renderReportModal(): void {
     rpgProfiles: activeRpgProfiles(),
     stuckAlerts,
     bossRaidStats: activeRaidStats(),
+    sessionMetrics: isDemoMode() ? null : (state.payload.sessionMetrics ?? null),
   });
   renderOfficeReportModal(reportBackdrop, {
     open: state.reportOpen,
@@ -1996,6 +2003,38 @@ function renderReportModal(): void {
     onCopyStandupMarkdown: () => {
       const md = formatStandupMarkdown(report, { redactMode, locale });
       void copyReportMarkdown(md, 'standup').catch(() => {});
+    },
+    onSaveMarkdown: () => {
+      const md = formatReportMarkdown(report, { redactMode, locale });
+      const filename = buildOfficeReportFilename('digest', report.generatedAtMs);
+      void saveReportMarkdown(md, filename)
+        .then((res) => {
+          const strings = tStrings(currentLocale());
+          if (res.status === 'saved') {
+            showStageToast(strings.reportSavedToast);
+          } else if (res.status === 'failed') {
+            showStageToast(strings.reportSaveFailedToast);
+          }
+        })
+        .catch(() => {
+          showStageToast(tStrings(currentLocale()).reportSaveFailedToast);
+        });
+    },
+    onSaveStandupMarkdown: () => {
+      const md = formatStandupMarkdown(report, { redactMode, locale });
+      const filename = buildOfficeReportFilename('standup', report.generatedAtMs);
+      void saveReportMarkdown(md, filename)
+        .then((res) => {
+          const strings = tStrings(currentLocale());
+          if (res.status === 'saved') {
+            showStageToast(strings.reportSavedToast);
+          } else if (res.status === 'failed') {
+            showStageToast(strings.reportSaveFailedToast);
+          }
+        })
+        .catch(() => {
+          showStageToast(tStrings(currentLocale()).reportSaveFailedToast);
+        });
     },
     onClose: () => {
       state.reportOpen = false;
@@ -2275,15 +2314,17 @@ async function handleResetAllCreatorAssets(): Promise<void> {
   }
 }
 
-function handleExportCreatorPack(): void {
+async function handleExportCreatorPack(): Promise<void> {
   const s = tStrings(currentLocale());
   const snap = currentDisplayedSnapshot();
   const pack = buildCreatorPackFromState(activeCreatorAssets(), {
     botOrder: orderedSnapshotBotIds(snap),
   });
-  const res = downloadCreatorPack(pack);
-  if (res.ok) {
+  const res = await downloadCreatorPack(pack);
+  if (res.status === 'saved') {
     setCreatorStatus(s.creatorStatusPackExported, false);
+  } else if (res.status === 'failed') {
+    setCreatorStatus(s.creatorErrorPackExport, true);
   }
 }
 
@@ -2380,7 +2421,7 @@ function renderCreatorStudio(): void {
     onResetAvatar: (botId) => void handleResetCustomAvatar(botId).catch(() => {}),
     onUploadBackground: (file) => void handleUploadCustomBackground(file).catch(() => {}),
     onResetBackground: () => void handleResetCustomBackground().catch(() => {}),
-    onExportPack: () => handleExportCreatorPack(),
+    onExportPack: () => void handleExportCreatorPack().catch(() => {}),
     onImportPackFile: (file) => void handleImportCreatorPackFile(file).catch(() => {}),
     onResetAll: () => void handleResetAllCreatorAssets().catch(() => {}),
     onClose: () => {
@@ -2838,6 +2879,8 @@ function renderStageFrame(
       customBackground: creatorAssets.customBackground,
       customAvatars: creatorAssets.customAvatars,
       stuckAlerts,
+      toolActivities:
+        !replay.isReplay && !isDemoMode() ? (state.payload.toolActivities ?? null) : null,
       bossRaid: raidEngine,
       bossRaidSuppressed: raidSuppressed,
       gitTheater: theaterEngine.isActive() ? theaterEngine : null,
@@ -2868,6 +2911,7 @@ let lastDetailAllowQuickSend: boolean | null = null;
 let lastDetailReplyingKey: string | null = null;
 let lastDetailCopiedReply: string | null = null;
 let lastDetailStuckSig = '';
+let lastDetailToolActivitiesJson = '';
 
 let lastEventsRef: BotWorldStatePayload['events'] | null = null;
 let lastEventsRedact: boolean | null = null;
@@ -2895,6 +2939,9 @@ function renderSidePanelsIfNeeded(
       : Date.now();
   const stuckAlerts = activeStuckAlerts(snap, displayTs, redactMode, locale);
   const stuckSig = stuckAlertsSignature(stuckAlerts);
+  const activeToolActivities =
+    !replay.isReplay && !demoActive ? (state.payload.toolActivities ?? null) : null;
+  const toolActivitiesJson = JSON.stringify(activeToolActivities ?? null);
   const detailChanged =
     force ||
     demoActive !== lastDetailDemoMode ||
@@ -2914,7 +2961,8 @@ function renderSidePanelsIfNeeded(
     allowQuickSend !== lastDetailAllowQuickSend ||
     replyingItemKey !== lastDetailReplyingKey ||
     copiedReplyText !== lastDetailCopiedReply ||
-    stuckSig !== lastDetailStuckSig;
+    stuckSig !== lastDetailStuckSig ||
+    toolActivitiesJson !== lastDetailToolActivitiesJson;
 
   if (detailChanged) {
     lastDetailDemoMode = demoActive;
@@ -2935,6 +2983,7 @@ function renderSidePanelsIfNeeded(
     lastDetailReplyingKey = replyingItemKey;
     lastDetailCopiedReply = copiedReplyText;
     lastDetailStuckSig = stuckSig;
+    lastDetailToolActivitiesJson = toolActivitiesJson;
 
     const selectedBot =
       selectedId && isSafeKey(selectedId) && Object.hasOwn(snap.bots, selectedId)
@@ -2973,6 +3022,7 @@ function renderSidePanelsIfNeeded(
       replyingItemKey,
       copiedReplyText,
       stuckAlert: selectedBot ? (stuckByBot.get(selectedBot.id) ?? null) : null,
+      toolActivities: activeToolActivities,
       needsYouDrafts,
       onNeedsYouDraftChange: setNeedsYouDraft,
       onReplyNeedsOwnerItem: (botId, itemNumber, answerText) =>

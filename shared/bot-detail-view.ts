@@ -16,6 +16,7 @@ import {
   type DeskPropId,
   POOL_CHARACTER_IDS,
   type StuckAlert,
+  type ToolActivitiesMap,
   type UiLocale,
   type WorldEventRecord,
   type WorldSnapshot,
@@ -144,6 +145,7 @@ export function renderBotDetail(
     replyingItemKey?: string | null;
     copiedReplyText?: string | null;
     stuckAlert?: StuckAlert | null;
+    toolActivities?: ToolActivitiesMap | null;
     needsYouDrafts?: ReadonlyMap<string, string>;
     onNeedsYouDraftChange?: (itemKey: string, value: string) => void;
     onReplyNeedsOwnerItem?: (botId: string, itemNumber: number, answerText: string) => void;
@@ -175,6 +177,7 @@ export function renderBotDetail(
     replyingItemKey = null,
     copiedReplyText = null,
     stuckAlert = null,
+    toolActivities = null,
     needsYouDrafts,
     onNeedsYouDraftChange,
     onReplyNeedsOwnerItem,
@@ -692,6 +695,15 @@ export function renderBotDetail(
       ? s.usingToolPrefix(scrubAll(bot.currentTool))
       : null;
 
+  const liveBotToolEntry =
+    !machine && toolActivities?.bots && Object.hasOwn(toolActivities.bots, bot.id)
+      ? toolActivities.bots[bot.id]
+      : undefined;
+  const liveBotToolLabel =
+    liveBotToolEntry && Object.hasOwn(s.toolCategoryLabels, liveBotToolEntry.toolKind)
+      ? s.liveToolActivityPrefix(s.toolCategoryLabels[liveBotToolEntry.toolKind])
+      : null;
+
   body.appendChild(
     el(
       'section',
@@ -701,7 +713,10 @@ export function renderBotDetail(
         'div',
         { className: 'bw-card' },
         el('div', { className: 'bw-card-text' }, taskLine),
-        toolLine ? el('div', { className: 'bw-card-sub' }, toolLine) : null
+        toolLine ? el('div', { className: 'bw-card-sub' }, toolLine) : null,
+        liveBotToolLabel
+          ? el('div', { className: 'bw-card-sub bw-tool-live-chip' }, `⚡ ${liveBotToolLabel}`)
+          : null
       )
     )
   );
@@ -938,6 +953,14 @@ export function renderBotDetail(
       const termHandle = w.terminalHandle;
       const wsId = w.worktreeId;
       const hasActions = Boolean((termHandle && onFocusTerminal) || (wsId && onOpenWorkspace));
+      const wToolEntry =
+        toolActivities?.workers && Object.hasOwn(toolActivities.workers, w.dispatchId)
+          ? toolActivities.workers[w.dispatchId]
+          : undefined;
+      const wToolLabel =
+        wToolEntry && Object.hasOwn(s.toolCategoryLabels, wToolEntry.toolKind)
+          ? s.liveToolActivityPrefix(s.toolCategoryLabels[wToolEntry.toolKind])
+          : null;
 
       workerContainer.appendChild(
         el(
@@ -950,6 +973,9 @@ export function renderBotDetail(
             el('span', { className: 'bw-meta-time' }, `${stateLabel} · ${livenessLabel}`)
           ),
           el('div', { className: 'bw-card-sub' }, detailLine),
+          wToolLabel
+            ? el('div', { className: 'bw-card-sub bw-tool-live-chip' }, `⚡ ${wToolLabel}`)
+            : null,
           hasActions
             ? el(
                 'div',

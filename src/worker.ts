@@ -72,7 +72,13 @@ import { withPairedMachines } from './paired-machines.ts';
 import { PollerSession } from './poller.ts';
 import './protocol.ts';
 import { redactLabel, scrubAll } from './redact.ts';
+import {
+  SESSION_LIST_LIMIT,
+  SESSION_METRICS_COOLDOWN_MS,
+  aggregateSessionMetrics,
+} from './session-metrics.ts';
 import { TimelineBuffer, scrubFullSnapshot } from './timeline.ts';
+import { ToolActivityTracker } from './tool-activity.ts';
 import {
   type ActorRef,
   type AtmosphereMode,
@@ -91,6 +97,7 @@ import {
   type OpenWorkspaceResponse,
   type QuickSendResponse,
   type SafeDeliveryFailureCode,
+  type SessionMetricsSummary,
   type SoundMode,
   type StuckAlert,
   type ThemeId,
@@ -656,10 +663,17 @@ export class BotWorldWorkerController {
   private readonly seenRpgEventIds = new Set<string>();
   private readonly desktopNotifier = new DesktopNotificationManager();
   private readonly watchdogTracker = new StuckWatchdogTracker();
+  private readonly toolActivityTracker = new ToolActivityTracker();
+  private readonly extraWorkspaceBotMap = new Map<string, string>();
   private readonly gitRepoRegistry: GitRepoRegistry;
   private readonly injectedRepoRoots: LocalRepoCandidate[];
   private lastStuckAlerts: StuckAlert[] = [];
   private lastStuckSig = '';
+  private sessionMetrics: SessionMetricsSummary | null = null;
+  private lastSessionMetricsFetchMs = 0;
+  private sessionMetricsDisabled = false;
+  private sessionMetricsFetchedWithZeroBots = false;
+  private lastRebaselineSeq = 0;
   private readonly session = new PollerSession();
   private timeline = new TimelineBuffer();
   private weeklyTrendStore: WeeklyTrendStore = { days: [], seenIds: [] };
@@ -716,6 +730,8 @@ export class BotWorldWorkerController {
   private readonly workerSeqMap = new Map<string, number>();
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private eventDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private toolPostDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private toolPruneTimer: ReturnType<typeof setTimeout> | null = null;
   private pollInFlight: Promise<void> | null = null;
   private settingsUpdateQueue: Promise<void> = Promise.resolve();
   private readonly activeUiClients = new Set<string>();
@@ -942,12 +958,17 @@ export class BotWorldWorkerController {
     const s = tStrings(locale);
     const safeSnapshot = prepareSnapshotForUi(this.session.snapshot, redact, locale);
     const trendNowMs = this.session.snapshot.capturedAt > 0 ? this.session.snapshot.capturedAt : Date.now();
+    const activityNowMs = this.nowMs();
     const stuckAlerts = this.watchdogTracker.getAlerts(this.session.snapshot, {
       thresholdMin: this.lastSettings.stuckThresholdMin,
-      nowMs: this.nowMs(),
+      nowMs: activityNowMs,
       redactMode: redact,
       locale,
     });
+    const toolActivities = this.toolActivityTracker.exportBounded(
+      activityNowMs,
+      this.session.snapshot
+    );
     const payload: BotWorldStatePayload = {
       snapshot: this.lastSettings.showPairedMachines
         ? withPairedMachines(safeSnapshot, this.session.botListFeed.machines, redact, locale)
@@ -973,6 +994,8 @@ export class BotWorldWorkerController {
       languageSetting: this.prefs.languageSetting,
       weeklyTrend: getLastSevenDaysTrend(this.weeklyTrendStore.days, trendNowMs),
       creatorUpdatedAtMs: this.creatorStore.updatedAtMs,
+      ...(toolActivities ? { toolActivities } : {}),
+      ...(this.sessionMetrics ? { sessionMetrics: this.sessionMetrics } : {}),
     };
 
     const baseBytes = utf8ByteLength(payload);
@@ -1043,6 +1066,10 @@ export class BotWorldWorkerController {
     // the rest of it is about this machine.
     if (totalBytes > MAX_IPC_PAYLOAD_BYTES) {
       payload.snapshot = localSnapshot(payload.snapshot);
+      totalBytes = utf8ByteLength(payload);
+    }
+    if (totalBytes > MAX_IPC_PAYLOAD_BYTES && payload.sessionMetrics) {
+      delete payload.sessionMetrics;
       totalBytes = utf8ByteLength(payload);
     }
     // Then trim non-critical snapshot tails
@@ -1127,6 +1154,7 @@ export class BotWorldWorkerController {
     if (totalBytes > MAX_IPC_PAYLOAD_BYTES) {
       payload.rpgProfiles = {};
       payload.stuckAlerts = [];
+      delete payload.toolActivities;
       totalBytes = utf8ByteLength(payload);
     }
     while (totalBytes > MAX_IPC_PAYLOAD_BYTES && payload.snapshot.botOrder.length > 0) {
@@ -1393,6 +1421,92 @@ export class BotWorldWorkerController {
     }
   }
 
+  private mergedWorkspaceBotMap(): Map<string, string> {
+    const merged = new Map<string, string>(this.session.workspaceBotMap);
+    for (const [wsId, botId] of this.extraWorkspaceBotMap) {
+      if (!merged.has(wsId) && Object.hasOwn(this.session.snapshot.bots, botId) && !this.session.snapshot.bots[botId].machine) {
+        merged.set(wsId, botId);
+      }
+    }
+    return merged;
+  }
+
+  private scheduleToolPost(): void {
+    if (this.disposed || this.toolPostDebounceTimer) return;
+    this.toolPostDebounceTimer = setTimeout(() => {
+      this.toolPostDebounceTimer = null;
+      if (!this.disposed) {
+        this.postStateUpdated();
+      }
+    }, 100);
+    this.toolPostDebounceTimer.unref?.();
+  }
+
+  private scheduleToolActivityPrune(): void {
+    if (this.disposed) return;
+    if (this.toolPruneTimer) {
+      clearTimeout(this.toolPruneTimer);
+      this.toolPruneTimer = null;
+    }
+    const nextMs = this.toolActivityTracker.nextExpiryMs(this.nowMs());
+    if (nextMs === null) return;
+    this.toolPruneTimer = setTimeout(() => {
+      this.toolPruneTimer = null;
+      if (this.disposed) return;
+      const changed = this.toolActivityTracker.prune(this.nowMs(), this.session.snapshot);
+      if (changed) {
+        this.postStateUpdated();
+      }
+      if (this.toolActivityTracker.hasAny()) {
+        this.scheduleToolActivityPrune();
+      }
+    }, Math.min(20_000, nextMs + 50));
+    this.toolPruneTimer.unref?.();
+  }
+
+  private async refreshSessionMetrics(nowMs: number): Promise<boolean> {
+    if (this.sessionMetricsDisabled) {
+      return false;
+    }
+    if (!this.orca.host?.has?.('agent.listSessions')) {
+      const had = this.sessionMetrics !== null;
+      this.sessionMetrics = null;
+      this.sessionMetricsFetchedWithZeroBots = false;
+      return had;
+    }
+    const botsNowPresent = Object.keys(this.session.snapshot.bots).length > 0;
+    const allowEarlyBotRefresh = this.sessionMetricsFetchedWithZeroBots && botsNowPresent;
+    if (
+      !allowEarlyBotRefresh &&
+      this.lastSessionMetricsFetchMs > 0 &&
+      nowMs - this.lastSessionMetricsFetchMs < SESSION_METRICS_COOLDOWN_MS
+    ) {
+      return false;
+    }
+    this.lastSessionMetricsFetchMs = nowMs;
+    const prevJson = JSON.stringify(this.sessionMetrics);
+    try {
+      const res = await this.orca.host.call('agent.listSessions', { limit: SESSION_LIST_LIMIT });
+      if (this.disposed) return false;
+      this.sessionMetrics = aggregateSessionMetrics(res, {
+        nowMs,
+        snapshot: this.session.snapshot,
+        workspaceBotMap: this.mergedWorkspaceBotMap(),
+      });
+      this.sessionMetricsFetchedWithZeroBots =
+        Object.keys(this.session.snapshot.bots).length === 0;
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' ? (err as { code?: unknown }).code : undefined;
+      if (code === 'capability_denied' || code === 'not_permitted') {
+        this.sessionMetricsDisabled = true;
+      }
+      this.sessionMetrics = null;
+      this.sessionMetricsFetchedWithZeroBots = false;
+    }
+    return JSON.stringify(this.sessionMetrics) !== prevJson;
+  }
+
   async runPollTick(
     options: boolean | { forceFull?: boolean; forceFast?: boolean } = false
   ): Promise<void> {
@@ -1419,12 +1533,43 @@ export class BotWorldWorkerController {
     const work = (async () => {
       const nowMs = this.nowMs();
       const hadPrevBots = Object.keys(this.prevSnapshot.bots).length > 0;
+      const prevRuntimeId = this.prevSnapshot.runtime.runtimeId;
+      const hadToolActivities = this.toolActivityTracker.hasAny();
       const { snapshot } = await this.session.step(this.cli, { forceFull, forceFast, nowMs });
+      if (this.disposed) return;
+
+      const curRuntimeId = this.session.snapshot.runtime.runtimeId;
+      const rebaselined =
+        this.session.rebaselineSeq !== this.lastRebaselineSeq || prevRuntimeId !== curRuntimeId;
+      if (rebaselined) {
+        this.lastRebaselineSeq = this.session.rebaselineSeq;
+        this.toolActivityTracker.clear();
+        this.extraWorkspaceBotMap.clear();
+        if (this.toolPostDebounceTimer) {
+          clearTimeout(this.toolPostDebounceTimer);
+          this.toolPostDebounceTimer = null;
+        }
+        if (this.toolPruneTimer) {
+          clearTimeout(this.toolPruneTimer);
+          this.toolPruneTimer = null;
+        }
+      }
+      for (const [wsId, botId] of this.extraWorkspaceBotMap) {
+        if (
+          !Object.hasOwn(this.session.snapshot.bots, botId) ||
+          this.session.snapshot.bots[botId]?.machine
+        ) {
+          this.extraWorkspaceBotMap.delete(wsId);
+        }
+      }
+      const toolPruned = this.toolActivityTracker.prune(nowMs, this.session.snapshot);
+      const metricsChanged = await this.refreshSessionMetrics(nowMs);
       if (this.disposed) return;
 
       const locale = this.currentLocale();
       if (!snapshot) {
         const latest = this.session.getLatestSnapshot();
+        let shouldPost = toolPruned || metricsChanged || (rebaselined && hadToolActivities);
         if (latest.initialSyncComplete && Object.keys(latest.bots).length > 0) {
           const nextAlerts = this.watchdogTracker.evaluate(latest, {
             thresholdMin: this.lastSettings.stuckThresholdMin,
@@ -1448,8 +1593,11 @@ export class BotWorldWorkerController {
                 orca: this.orca,
               });
             }
-            this.postStateUpdated();
+            shouldPost = true;
           }
+        }
+        if (shouldPost) {
+          this.postStateUpdated();
         }
         return;
       }
@@ -2273,8 +2421,42 @@ export class BotWorldWorkerController {
         return reel;
       }),
 
-      this.orca.events.on('agent.status.changed', () => {
+      this.orca.events.on('agent.status.changed', (ev) => {
         if (this.disposed) return;
+        if (ev && typeof ev === 'object') {
+          const snap = this.session.snapshot;
+          const sid = typeof ev.sessionId === 'string' ? ev.sessionId : '';
+          let matchedBotId: string | undefined = sid ? snap.chatIndex[sid] : undefined;
+          if (!matchedBotId && typeof ev.terminalId === 'string' && ev.terminalId.length > 0) {
+            for (const bot of Object.values(snap.bots)) {
+              if (!bot.machine && bot.terminalHandle === ev.terminalId) {
+                matchedBotId = bot.id;
+                break;
+              }
+            }
+          }
+          if (!matchedBotId && sid) {
+            const targetSessionHandle = `orca_session_id:${sid}`;
+            for (const bot of Object.values(snap.bots)) {
+              if (!bot.machine && (bot.homeChatId === sid || bot.terminalHandle === targetSessionHandle)) {
+                matchedBotId = bot.id;
+                break;
+              }
+            }
+          }
+          if (matchedBotId && Object.hasOwn(snap.bots, matchedBotId) && !snap.bots[matchedBotId].machine) {
+            const wsCandidates = [ev.workspaceId, ev.workspaceListId];
+            for (const rawWs of wsCandidates) {
+              if (typeof rawWs === 'string' && rawWs.trim().length > 0 && isSafeKey(rawWs.trim())) {
+                if (this.extraWorkspaceBotMap.size >= 256) {
+                  const oldest = this.extraWorkspaceBotMap.keys().next().value;
+                  if (oldest !== undefined) this.extraWorkspaceBotMap.delete(oldest);
+                }
+                this.extraWorkspaceBotMap.set(rawWs.trim(), matchedBotId);
+              }
+            }
+          }
+        }
         if (this.eventDebounceTimer) clearTimeout(this.eventDebounceTimer);
         this.eventDebounceTimer = setTimeout(() => {
           this.eventDebounceTimer = null;
@@ -2364,6 +2546,28 @@ export class BotWorldWorkerController {
         return tStrings(this.currentLocale()).cmdRefreshResult(botCount);
       })
     );
+
+    const toolHookDisp = this.orca.hooks?.on?.('agent.tool.after', (event) => {
+      if (this.disposed || !event || typeof event !== 'object') return;
+      const recorded = this.toolActivityTracker.recordToolAfter(
+        {
+          agent: event.agent,
+          workspaceId: event.workspaceId,
+          terminalId: event.terminalId,
+          tool: event.tool,
+        },
+        this.session.snapshot,
+        this.mergedWorkspaceBotMap(),
+        this.nowMs()
+      );
+      if (recorded) {
+        this.scheduleToolPost();
+        this.scheduleToolActivityPrune();
+      }
+    });
+    if (toolHookDisp) {
+      this.disposables.push(toolHookDisp);
+    }
   }
 
   dispose(): void {
@@ -2376,6 +2580,16 @@ export class BotWorldWorkerController {
       clearTimeout(this.eventDebounceTimer);
       this.eventDebounceTimer = null;
     }
+    if (this.toolPostDebounceTimer) {
+      clearTimeout(this.toolPostDebounceTimer);
+      this.toolPostDebounceTimer = null;
+    }
+    if (this.toolPruneTimer) {
+      clearTimeout(this.toolPruneTimer);
+      this.toolPruneTimer = null;
+    }
+    this.toolActivityTracker.clear();
+    this.extraWorkspaceBotMap.clear();
     if (this.cli instanceof OrcaCli) {
       this.cli.stop();
     }

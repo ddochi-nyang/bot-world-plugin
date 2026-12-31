@@ -7,6 +7,7 @@ import {
   type LanguageSetting,
   type SoundMode,
   type ThemeId,
+  type ToolActivityCategory,
   type UiLocale,
   type ViewMode,
   type WeatherMode,
@@ -708,6 +709,27 @@ export type UiDictionary = {
   theaterStatsLine: (files: number, ins: number, del: number) => string;
   theaterMilestoneTag: string;
   theaterErrorTitle: string;
+  toolCategoryLabels: Record<ToolActivityCategory, string>;
+  liveToolActivityPrefix: (label: string) => string;
+  reportSectionSessions: string;
+  reportSessionsNone: string;
+  reportSessionsSummary: (
+    s24: number,
+    s7: number,
+    tok24: string,
+    tok7: string,
+    msg24: number,
+    running: number
+  ) => string;
+  reportSessionsByAgentLabel: string;
+  reportSessionsByBotLabel: string;
+  reportSessionsEntry: (label: string, s24: number, s7: number, tok7: string) => string;
+  reportSessionsTruncatedNote: string;
+  reportSaveMarkdown: string;
+  reportSavedToast: string;
+  reportSaveFailedToast: string;
+  photoSaveFailedToast: string;
+  creatorErrorPackExport: string;
 };
 
 export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
@@ -1402,6 +1424,32 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
     theaterStatsLine: (files, ins, del) => `${files} files  +${ins} / -${del}`,
     theaterMilestoneTag: 'MILESTONE',
     theaterErrorTitle: 'Could not load repository history',
+    toolCategoryLabels: {
+      read: 'Reading code',
+      edit: 'Editing files',
+      bash: 'Running command',
+      search: 'Searching code',
+      test: 'Running tests',
+      web: 'Browsing web',
+      git: 'Running git',
+      mcp: 'Using MCP tool',
+      tool: 'Using tool',
+    },
+    liveToolActivityPrefix: (label) => `Live: ${label}`,
+    reportSectionSessions: 'Agent Sessions & Tokens (24h / 7d)',
+    reportSessionsNone: 'No local session history metrics recorded yet.',
+    reportSessionsSummary: (s24, s7, tok24, tok7, msg24, running) =>
+      `24h: ${s24} sessions · ${msg24} msgs · ${tok24} tokens | 7d: ${s7} sessions · ${tok7} tokens | Running: ${running}`,
+    reportSessionsByAgentLabel: 'By Agent',
+    reportSessionsByBotLabel: 'By Local Bot',
+    reportSessionsEntry: (label, s24, s7, tok7) =>
+      `${label} — ${s24} (24h) / ${s7} (7d) · ${tok7} tok`,
+    reportSessionsTruncatedNote: 'Showing latest 200 sessions (truncated).',
+    reportSaveMarkdown: 'Save .md',
+    reportSavedToast: 'Markdown report saved.',
+    reportSaveFailedToast: 'Could not save Markdown report.',
+    photoSaveFailedToast: 'Could not save photo card.',
+    creatorErrorPackExport: 'Could not export pack.',
   },
   ko: {
     appTitlePanel: '봇 월드',
@@ -2091,6 +2139,32 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
     theaterStatsLine: (files, ins, del) => `${files}개 파일  +${ins} / -${del}`,
     theaterMilestoneTag: '마일스톤',
     theaterErrorTitle: '저장소 이력을 불러오지 못했습니다',
+    toolCategoryLabels: {
+      read: '코드 읽는 중',
+      edit: '파일 수정 중',
+      bash: '명령 실행 중',
+      search: '코드 검색 중',
+      test: '테스트 실행 중',
+      web: '웹 조회 중',
+      git: 'Git 작업 중',
+      mcp: 'MCP 도구 실행 중',
+      tool: '도구 실행 중',
+    },
+    liveToolActivityPrefix: (label) => `실시간: ${label}`,
+    reportSectionSessions: '에이전트 세션 및 토큰 (24시간 / 7일)',
+    reportSessionsNone: '아직 집계된 로컬 세션 이력이 없습니다.',
+    reportSessionsSummary: (s24, s7, tok24, tok7, msg24, running) =>
+      `24시간: 세션 ${s24}건 · 메시지 ${msg24}건 · 토큰 ${tok24} | 7일: 세션 ${s7}건 · 토큰 ${tok7} | 실행 중 ${running}건`,
+    reportSessionsByAgentLabel: '에이전트별',
+    reportSessionsByBotLabel: '로컬 봇별',
+    reportSessionsEntry: (label, s24, s7, tok7) =>
+      `${label} — 24시간 ${s24}건 / 7일 ${s7}건 · 토큰 ${tok7}`,
+    reportSessionsTruncatedNote: '최근 200건 세션 기준 집계입니다(일부 생략됨).',
+    reportSaveMarkdown: '.md 저장',
+    reportSavedToast: '마크다운 리포트를 저장했습니다.',
+    reportSaveFailedToast: '마크다운 리포트를 저장하지 못했습니다.',
+    photoSaveFailedToast: '포토 카드를 저장하지 못했습니다.',
+    creatorErrorPackExport: '팩을 내보내지 못했습니다.',
   },
   zh: {
     appTitlePanel: 'Bot 世界',
@@ -2760,6 +2834,32 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
     theaterStatsLine: (files, ins, del) => `${files} 个文件  +${ins} / -${del}`,
     theaterMilestoneTag: '里程碑',
     theaterErrorTitle: '无法加载仓库提交历史',
+    toolCategoryLabels: {
+      read: '读取代码',
+      edit: '编辑文件',
+      bash: '执行命令',
+      search: '搜索代码',
+      test: '运行测试',
+      web: '查阅网页',
+      git: '执行 Git',
+      mcp: '调用 MCP',
+      tool: '使用工具',
+    },
+    liveToolActivityPrefix: (label) => `实时：${label}`,
+    reportSectionSessions: '智能体会话与 Token 统计（24 小时 / 7 天）',
+    reportSessionsNone: '暂无已统计的本地会话记录。',
+    reportSessionsSummary: (s24, s7, tok24, tok7, msg24, running) =>
+      `24 小时：${s24} 次会话 · ${msg24} 条消息 · ${tok24} tokens｜7 天：${s7} 次会话 · ${tok7} tokens｜运行中：${running}`,
+    reportSessionsByAgentLabel: '按智能体',
+    reportSessionsByBotLabel: '按本地机器人',
+    reportSessionsEntry: (label, s24, s7, tok7) =>
+      `${label} — 24 小时 ${s24} 次 / 7 天 ${s7} 次 · ${tok7} tok`,
+    reportSessionsTruncatedNote: '仅统计最近 200 次会话（部分已省略）。',
+    reportSaveMarkdown: '保存 .md',
+    reportSavedToast: '已保存 Markdown 报告。',
+    reportSaveFailedToast: '无法保存 Markdown 报告。',
+    photoSaveFailedToast: '无法保存照片卡片。',
+    creatorErrorPackExport: '无法导出素材包。',
   },
 };
 

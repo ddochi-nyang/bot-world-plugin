@@ -1950,7 +1950,7 @@ describe('Paired machines: views', () => {
     assert.equal(setting?.type, 'boolean');
     assert.equal(setting?.default, true);
     for (const page of ['panel/main.ts', 'editor/main.ts']) {
-      const source = fs.readFileSync(path.resolve(page), 'utf8');
+      const source = fs.readFileSync(path.resolve(page), 'utf8').replace(/\r\n/g, '\n');
       // Events, reports, the count in the toolbar and XP are about this machine's bots
       assert.match(source, /diffSnapshots\(\s*localSnapshot\(/, page);
       assert.match(source, /buildOfficeReport\(state\.payload\.events, localSnapshot\(/, page);

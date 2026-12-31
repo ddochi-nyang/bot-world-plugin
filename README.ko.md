@@ -4,7 +4,7 @@
 
 **Orca 봇과 실시간 서브 워커의 협업을 아이소메트릭 가상 사무실, 포켓 펫 테라리움, 방송용 크로마키 펫 바, 로컬 봇 RPG로 시각화합니다 — 기본 읽기 전용이며 외부 네트워크 통신이 없습니다.**
 
-![Version 1.2.0](https://img.shields.io/badge/version-1.2.0-2563eb) ![Orca >= 1.4.265](https://img.shields.io/badge/Orca-%3E%3D1.4.265-0f766e) ![License MIT](https://img.shields.io/badge/license-MIT-475569) ![Privacy First](https://img.shields.io/badge/privacy--first-zero%20external%20network-16a34a)
+![Version 1.3.0](https://img.shields.io/badge/version-1.3.0-2563eb) ![Orca >= 1.4.265](https://img.shields.io/badge/Orca-%3E%3D1.4.265-0f766e) ![License MIT](https://img.shields.io/badge/license-MIT-475569) ![Privacy First](https://img.shields.io/badge/privacy--first-zero%20external%20network-16a34a)
 
 ![Bot World live preview](assets/showcase/preview.gif)
 
@@ -21,6 +21,7 @@
    ```
 2. **화면 실행**: Orca 상태 표시줄의 **Bot World**를 눌러 사이드바 패널을 표시하거나, **새 파일 → 새 봇 월드 보드(`.botworld`)**로 2단 전체 오피스와 24시간 타임라인을 실행합니다.
 3. **즉시 체험**: 봇이 없는 워크스페이스에서 **데모 오피스 체험**(또는 상단 **데모** 버튼)을 누르면 CLI 쓰기 없이 애니메이션, RPG 책상 소품, 포켓 펫, 방송용 크로마키 바, 크리에이터 스튜디오를 바로 시험할 수 있습니다.
+4. **`v1.2.0`에서 업그레이드 안내**: `v1.3.0`부터 `history:read` 권한과 관찰 전용 `agent.tool.after` 훅이 추가되므로, 업데이트 후 Orca가 권한 재승인을 한 번 요청합니다.
 
 ## 주요 기능
 
@@ -47,7 +48,11 @@
   - CLI 병렬 폴링, 스냅샷 지문 무변화 시 IPC 억제, UI 비활성 12초 백오프, `ResizeObserver`, `visibilitychange` 정지, 오프스크린 배경 캐시, `DPR <= 2` 상한, 포켓 펫 3단계 감속을 지원합니다.
 - **운영 제어 및 스탠드업 내보내기**
   - 옵트인 **결정 대기 1클릭 응답**(`allowQuickSend` 기본 `false`, 데모 즉시 체험)과 **멈춤 봇 감시(Stuck Bot Watchdog)**(`stuckThresholdMin` 기본 15분: 책상 `⏳` 배지 · 상세 배너 · 15분 쿨다운 마스킹 알림)를 제공합니다.
-  - 24시간 오피스 리포트(`I`)에서 **일간 스탠드업 Markdown 내보내기**를 1클릭으로 복사합니다.
+  - 관찰 전용 **실시간 도구 활동 배지**(`agent.tool.after`): `input`과 `output`은 전혀 읽거나 저장하지 않고 허용된 범주 이름만 분류해 로컬 봇과 활성 서브 워커에 일반 활동 라벨(예: 코드 읽는 중, 파일 수정 중, 테스트 실행 중)을 표시합니다(가림 모드 안전, 원격 봇 격리).
+  - **에이전트 세션·토큰 집계(24시간/7일)**(`history:read` · `agent.listSessions`)와 **`.md` 파일 저장**: 24시간 오피스 리포트(`I`)에 비식별 정수 집계(`sessionId`·`title`·`branch`·경로 미보존, 26종 허용 목록 외 에이전트는 `'other'`로 합산, 200건 상한 시 `truncated` 생략 안내 표시)를 추가했고 클립보드 복사와 함께 `.md` 저장 버튼을 지원합니다.
+- **네이티브 저장 대화상자 및 읽기 전용 CI**
+  - **PNG 포토 카드(`P`)**, **크리에이터 스튜디오 `.botworld-pack.json`(`U`)**, **오피스 리포트·스탠드업 `.md`(`I`)** 내보내기에서 파일명을 정제(`sanitizeExportFilename`)한 뒤 Orca 네이티브 저장 대화상자(`files.saveAs`)를 우선 호출하며, 사용자가 취소한 경우 `<a download>` 폴백 없이 조용히 끝내고 실제 저장 실패 시에만 오류 안내를 표시합니다.
+  - `ubuntu-latest` · `windows-latest`, Node 22, `permissions: contents: read`, SHA 고정 액션을 쓰는 읽기 전용 GitHub Actions CI(`.github/workflows/ci.yml`, `scripts/ci-check.mjs`)를 통해 매니페스트·정적 보안·단위 테스트를 자동 검증합니다.
 - **페어링 머신 표시 및 다국어 UI (`en` / `ko` / `zh`)**
   - 페어링된 서버·클라이언트에서 실행 중인 봇을 기기 배지와 `원격 / 알 수 없음` 상태로 표시하며(`showPairedMachines`, 기본 `true`), 오프라인 서버 유지와 로컬 전용 격리(빠른 전송·결정 대기 RPC, XP, 배지, 협업 링크, 리포트, 저장 타임라인에서 제외)를 적용합니다.
   - **English**, **한국어**, **简体中文 (`zh`)** UI를 모두 지원하며 `L` 단축키 또는 `language` 설정(`auto`는 Orca 로캘 연동)으로 전환할 수 있습니다.
@@ -127,7 +132,7 @@
 
 - **기본 읽기 전용 및 옵트인 쓰기**: CLI 조회는 `assertAllowedSubcommand()` 허용 목록(`execFile`, `shell: false`, Windows `windowsHide: true`)으로만 실행하며 `worktree ps`의 원격 `runtime:` 행을 제외합니다. Git 히스토리 극장은 불투명 `repoId`와 `assertAllowedGitArgs()` 읽기 전용 `git` 명령(이메일 미수집)만 허용합니다. Windows에서는 고정 `%LOCALAPPDATA%`/`%ProgramFiles%` CLI 경로의 `orca.exe`만 검증(`PATH`·환경 변수 실행 경로 미신뢰, 심볼릭 링크·NTFS 정션 거부)하고 `buildMinimalSafeEnv()`는 최소 Windows 안전 변수(`APPDATA`, `SystemRoot`, 정제된 `PATH` 등)만 전달해 `ORCA_*`와 시크릿을 차단합니다. `allowQuickSend`(빠른 전송 및 1클릭 `결정 대기` 응답 — `orca agent send` 직접 전송 및 `orca bot chats open`/클립보드 폴백, 작성 중 대상 봇 삭제 시 전송 차단)와 `desktopNotifications`(`결정 대기` / `오류` / `멈춤 감시`)는 모두 기본값이 `false`이며, `workspace:write`는 `terminal.focus` / `workspace.open` 1클릭 이동과 폴백 포커스에만 사용합니다. 페어링 머신 봇은 `bot list --json`에서만 읽어 오며, 가림 모드에서 `기기 #N`으로 마스킹하고 제어·비가시 문자를 제거하며 빠른 전송·결정 대기·XP RPC 대상에서 제외합니다.
 - **외부 네트워크 통신 없음**: 격리된 에디터 프레임(`frame: "isolated"`)과 `connect-src 'none'` CSP를 적용해 오디오, 날씨 입자, PNG 포토 카드, 크리에이터 스튜디오 이미지 재인코딩, XP 저장이 전부 로컬에서 동작합니다.
-- **개인정보 마스킹 및 가림 모드**: 비밀 키, 토큰, 이메일, 카드번호, 12자리 AWS 계정 ID를 저장·렌더링 전에 마스킹하며 `botWorld.weeklyTrend`, `botWorld.rpg.v1`, `botWorld.creator.v1`, `botWorld.raid.v1`에는 개인정보를 저장하지 않습니다.
+- **개인정보 마스킹 및 가림 모드**: 비밀 키, 토큰, 이메일, 카드번호, 12자리 AWS 계정 ID를 저장·렌더링 전에 마스킹하며 `botWorld.weeklyTrend`, `botWorld.rpg.v1`, `botWorld.creator.v1`, `botWorld.raid.v1`에는 개인정보를 저장하지 않습니다. 관찰 전용 `agent.tool.after` 훅은 `event.input`·`event.output`을 무시하고 일반 범주 라벨만 전달하며(로컬 봇 전용, 가림 모드 안전), `history:read`(`agent.listSessions`)는 60초 쿨다운으로 동작하고 `sessionId`·`title`·`branch`·경로를 버린 채 26종 허용 목록 기준 비식별 집계만 `2 KiB` 미만으로 유지합니다(`truncated` 여부 표시, 원격 봇 제외). 네이티브 `files.saveAs` 내보내기는 사용자 클릭 시에만 동작하며 `sanitizeExportFilename`으로 안전한 파일명만 허용합니다.
 - **XSS 방지 DOM**: `textContent`와 `createTextNode`만 사용해 렌더링합니다(`innerHTML`, `eval` 미사용).
 
 자세한 내용: [보안 및 권한 레퍼런스](./docs/REFERENCE.md#security--permissions).

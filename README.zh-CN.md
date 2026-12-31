@@ -4,7 +4,7 @@
 
 **将你的 Orca bots 和实时子工作者变成一个生动的等距办公室、口袋宠物生态缸、广播色度栏和本地 Bot RPG — 默认只读，零外部网络调用。**
 
-![Version 1.2.0](https://img.shields.io/badge/version-1.2.0-2563eb) ![Orca >= 1.4.265](https://img.shields.io/badge/Orca-%3E%3D1.4.265-0f766e) ![License MIT](https://img.shields.io/badge/license-MIT-475569) ![Privacy First](https://img.shields.io/badge/privacy--first-zero%20external%20network-16a34a)
+![Version 1.3.0](https://img.shields.io/badge/version-1.3.0-2563eb) ![Orca >= 1.4.265](https://img.shields.io/badge/Orca-%3E%3D1.4.265-0f766e) ![License MIT](https://img.shields.io/badge/license-MIT-475569) ![Privacy First](https://img.shields.io/badge/privacy--first-zero%20external%20network-16a34a)
 
 ![Bot World live preview](assets/showcase/preview.gif)
 
@@ -21,6 +21,7 @@
    ```
 2. **打开视图**：点击 Orca 状态栏中的 **Bot World**（侧边栏面板），或创建 **新文件 → 新 Bot World 看板 (`.botworld`)** 以获得全屏双栏舞台和 24 小时时间线。
 3. **立即预览**：在空工作区点击 **试用演示办公室**（或工具栏中的 **Demo**），无需任何 CLI 写入即可测试实时动画、RPG 道具、口袋宠物玩具、广播色度栏和创作者工作室。
+4. **从 `v1.2.0` 升级说明**：`v1.3.0` 新增了 `history:read` 权限与仅观察的 `agent.tool.after` 钩子，因此更新后 Orca 会提示用户进行一次性的权限重新确认。
 
 ## 功能亮点
 
@@ -47,7 +48,11 @@
   - 并行 CLI 轮询，未变更快照指纹 IPC 抑制和 12 秒非活跃 UI 退避，配合 `ResizeObserver`、`visibilitychange` 暂停、离屏背景缓存、`DPR <= 2` 上限和三级口袋宠物节流。
 - **命令与运维控制**
   - 选择性启用 **Needs You 一键决策回复**（`allowQuickSend` 默认 `false`，Demo 中即时生效）和**卡住 Bot 看门狗**（`stuckThresholdMin` 默认 `15` 分钟：桌面 `⏳` 徽章、详情横幅和 15 分钟冷却的脱敏安全系统通知）。
-  - 24 小时办公室摘要 (`I`) 内一键**每日站会 Markdown 导出**。
+  - **仅观察实时工具活动徽章**（`agent.tool.after`）：绝不读取或存储 `input`/`output`，仅通过粗粒度类别白名单在本地 bot 和活跃子工作者上显示通用活动标签（脱敏安全，远程隔离）。
+  - **Agent 会话与 Token 聚合（24h / 7d）**（`history:read` / `agent.listSessions`）与**保存 `.md`**：24 小时办公室摘要 (`I`) 新增去标识化汇总计数（零 `sessionId`/`title`/`branch`/路径保留、26 种 Agent 白名单外合并为 `'other'`、达 200 条上限时显示 `truncated` 提示），并在剪贴板复制旁新增原生 `.md` 导出。
+- **原生保存对话框与只读 CI**
+  - **PNG 照片卡片 (`P`)**、**创作者工作室 `.botworld-pack.json` (`U`)** 与 **办公室摘要/站会 `.md` (`I`)** 均通过 `sanitizeExportFilename` 清理文件名后调用 Orca 原生 `files.saveAs` 对话框，用户取消时静默返回（不触发 `<a download>` 回退），仅在真实保存失败时提示错误。
+  - 由只读 GitHub Actions CI（`ubuntu-latest` + `windows-latest`、Node 22、`permissions: contents: read`、SHA 固定 Actions 与 `scripts/ci-check.mjs`）自动校验清单、静态安全与单元测试。
 - **配对设备显示与多语言界面 (`en` / `ko` / `zh`)**
   - 在舞台、宠物模式与详情面板中展示配对服务器与客户端上运行的 bot（`showPairedMachines`，默认 `true`），附带设备徽章与 `远程 / 未知` 状态、离线服务器保留及严格的本地隔离（不参与快速发送/Needs You RPC、XP、徽章、协作网络、报告与本地时间线存储）。
   - 完整支持 **English**、**한국어** 与 **简体中文 (`zh`)** 界面（快捷键 `L` 或 `language` 设置，`auto` 自动跟随 Orca 语言）。
@@ -127,7 +132,7 @@
 
 - **只读与选择性写入**：CLI 轮询使用严格的 `assertAllowedSubcommand()` 白名单（`execFile`，`shell: false`，Windows 下启用 `windowsHide: true`）并忽略远程 `worktree ps` 的 `runtime:` 行，Git 历史剧场使用不透明 `repoId` 令牌配合 `assertAllowedGitArgs()`（`shell: false`，零邮箱占位符）。在 Windows 上仅信任固定 `%LOCALAPPDATA%`/`%ProgramFiles%` CLI 路径下的 `orca.exe`（拒绝 `PATH`/环境变量覆盖与符号链接/NTFS 联接点），且 `buildMinimalSafeEnv()` 仅传递最小 Windows 环境变量白名单并屏蔽 `ORCA_*`。`allowQuickSend`（快速发送与一键 `Needs You` 回复，通过 `orca agent send` 配合 `orca bot chats open` + 剪贴板回退，并在草稿撰写期间目标 bot 删除时锁定发送）和 `desktopNotifications`（`Needs You` / `Error` / `Stuck Watchdog`）均默认为 `false`，`workspace:write` 仅用于 `terminal.focus` / `workspace.open` 传送和回退聚焦。配对设备 bot 仅从 `bot list --json` 读取，在**脱敏模式**下遮蔽为 `设备 #N` 并清除不可见/双向控制字符，且不可用于快速发送、Needs You 或 XP RPC。
 - **零外部网络**：隔离自定义编辑器框架（`frame: "isolated"`）配合 `connect-src 'none'`；所有音频、粒子、PNG 照片卡片、创作者工作室重编码和 XP 存储均 100% 本地运行。
-- **PII 清洗与脱敏模式**：密钥、令牌、邮箱、卡片和 12 位 AWS 账户 ID 在存储或渲染前被遮蔽；`botWorld.weeklyTrend`、`botWorld.rpg.v1`、`botWorld.creator.v1` 和 `botWorld.raid.v1` 强制严格 schema，零 PII。
+- **PII 清洗与脱敏模式**：密钥、令牌、邮箱、卡片和 12 位 AWS 账户 ID 在存储或渲染前被遮蔽；`botWorld.weeklyTrend`、`botWorld.rpg.v1`、`botWorld.creator.v1` 和 `botWorld.raid.v1` 强制严格 schema，零 PII。仅观察 `agent.tool.after` 完全忽略 `event.input` 和 `event.output`，仅向本地 bot 传递通用类别标签（脱敏安全）；`history:read`（`agent.listSessions`）采用 60 秒冷却缓存，丢弃 `sessionId`/`title`/`branch` 与路径字段，26 种 Agent 白名单之外均归入 `'other'`，负载限制在 `2 KiB` 以内并提示 `truncated`（配对设备不参与）。原生 `files.saveAs` 导出仅在用户点击手势下触发，并经过 `sanitizeExportFilename` 安全清理。
 - **XSS 安全 DOM**：完全使用 `textContent` 和 `createTextNode` 构建（零 `innerHTML` 或 `eval`）。
 
 完整详情：[安全与权限参考](./docs/REFERENCE.md#security--permissions)。

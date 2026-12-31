@@ -239,6 +239,8 @@ export class PollerSession {
   private lastPsNamedEmpty = false;
   private lastEmittedFingerprint: string | null = null;
   private hasEmittedInitial = false;
+  rebaselineSeq = 0;
+  readonly workspaceBotMap = new Map<string, string>();
 
   currentPsGen(): number {
     return this.psGen;
@@ -291,6 +293,8 @@ export class PollerSession {
     this.lastWorktreePs = null;
     this.lastWorktreePsGen = 0;
     this.lastPsNamedEmpty = false;
+    this.workspaceBotMap.clear();
+    this.rebaselineSeq++;
   }
 
   triggerRebaseline(): void {
@@ -311,7 +315,7 @@ export class PollerSession {
   }
 
   private async runFastTier(cli: OrcaClient): Promise<void> {
-    const { named, worktreesEnv } = await pollFastTier(cli, this.snapshot);
+    const { named, worktreesEnv } = await pollFastTier(cli, this.snapshot, this.workspaceBotMap);
     if (!hasValidEnvelopeResult(worktreesEnv)) {
       return;
     }
@@ -353,7 +357,7 @@ export class PollerSession {
     // If worktree ps ran more recently than when this bot list started, re-apply it so that
     // newer local bots stay in botOrder and newer names/paused states are not reverted.
     if (this.lastWorktreePs !== null && this.lastWorktreePsGen > outcome.startedAtPsGen) {
-      applyWorktreePs(this.snapshot, this.lastWorktreePs);
+      applyWorktreePs(this.snapshot, this.lastWorktreePs, this.workspaceBotMap);
     }
   }
 
@@ -363,6 +367,11 @@ export class PollerSession {
     this.seenByPsFirstGen.delete(id);
     this.polledBots.delete(id);
     this.deletedAtPsGen.set(id, this.psGen);
+    for (const [wsId, botId] of this.workspaceBotMap) {
+      if (botId === id) {
+        this.workspaceBotMap.delete(wsId);
+      }
+    }
   }
 
   /**
@@ -647,7 +656,8 @@ async function pollSlowTier(cli: OrcaClient, session: PollerSession): Promise<bo
 /** Returns the ids of the bots that `worktree ps` names, along with the raw envelope. */
 async function pollFastTier(
   cli: OrcaClient,
-  snapshot: WorldSnapshot
+  snapshot: WorldSnapshot,
+  workspaceBotMap?: Map<string, string>
 ): Promise<{ named: string[]; worktreesEnv: CliEnvelope<unknown> }> {
   if (cli.isStopped()) throw new OrcaCliError('stopped', 'Poller stopped');
   const [inbox, firstWorkers, worktrees] = await Promise.all([
@@ -684,7 +694,7 @@ async function pollFastTier(
     cursor = extractNextWorkerCursor(workers);
   }
 
-  const namedBots = applyWorktreePs(snapshot, worktrees);
+  const namedBots = applyWorktreePs(snapshot, worktrees, workspaceBotMap);
   snapshot.runtime.connected = true;
   snapshot.runtime.reachable = true;
   snapshot.runtime.retryAfterSecs = null;
