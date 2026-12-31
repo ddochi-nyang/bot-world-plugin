@@ -4,7 +4,7 @@
 
 **Turn your Orca bots and live sub-workers into a living isometric office, Pocket Pet terrarium, Broadcast Chroma Bar, and local Bot RPG — read-only by default, with zero external network calls.**
 
-![Version 1.1.1](https://img.shields.io/badge/version-1.1.1-2563eb) ![Orca >= 1.4.265](https://img.shields.io/badge/Orca-%3E%3D1.4.265-0f766e) ![License MIT](https://img.shields.io/badge/license-MIT-475569) ![Privacy First](https://img.shields.io/badge/privacy--first-zero%20external%20network-16a34a)
+![Version 1.2.0](https://img.shields.io/badge/version-1.2.0-2563eb) ![Orca >= 1.4.265](https://img.shields.io/badge/Orca-%3E%3D1.4.265-0f766e) ![License MIT](https://img.shields.io/badge/license-MIT-475569) ![Privacy First](https://img.shields.io/badge/privacy--first-zero%20external%20network-16a34a)
 
 ![Bot World live preview](assets/showcase/preview.gif)
 
@@ -48,6 +48,9 @@
 - **Command & Ops Controls**
   - Opt-in **Needs You 1-Click Decision Reply** (`allowQuickSend` default `false`, instant in Demo) and **Stuck Bot Watchdog** (`stuckThresholdMin` default `15`m: desk `⏳` badge, detail banner, and 15m-cooldown Redact-safe OS alerts).
   - One-click **Daily Standup Markdown Export** inside the 24h Office Digest (`I`).
+- **Paired Machines & Multilingual UI (`en` / `ko` / `zh`)**
+  - Show bots running on paired servers and clients (`showPairedMachines`, default `true`) with machine badges and `Remote / unknown` status, offline server retention, and strict local-only isolation (paired bots stay out of Quick Send/Needs You RPCs, XP, badges, collaboration links, reports, and stored timelines).
+  - Full **English**, **한국어**, and **简体中文 (`zh`)** UI localization (`L` shortcut or `language` setting, `auto` follows Orca locale).
 - **Replay, Digest & Privacy-First Design**
   - Scrub 24h snapshots, play a **10s Daily Timelapse**, inspect the **24h Office Digest** (`I`) with Daily MVP, Bot Growth, and **7-Day Weekly Trend**, or save a **PNG Photo Card** (`P`).
   - Read-only by default, one-click **Redact Mode** (`R`), strict `connect-src 'none'` CSP with zero external network, and opt-in guards for Quick Send and OS Desktop Notifications.
@@ -122,7 +125,7 @@ See [Full Shortcuts, Settings & Security Reference](./docs/REFERENCE.md) for all
 
 ## Security & Privacy Summary
 
-- **Read-Only & Opt-In Writes**: CLI polling uses a strict `assertAllowedSubcommand()` allowlist (`execFile`, `shell: false`, plus `windowsHide: true` on Windows), and Git History Theater uses opaque `repoId` tokens with `assertAllowedGitArgs()` (`shell: false`, zero email placeholders). On Windows, `orca.exe` discovery trusts only fixed `%LOCALAPPDATA%`/`%ProgramFiles%` CLI paths (never `PATH` or env execution overrides) and `buildMinimalSafeEnv()` passes only a minimal Windows allowlist (`APPDATA`, `SystemRoot`, sanitized `PATH`, etc.) with `ORCA_*` blocked. Both `allowQuickSend` (Quick Send & 1-click `Needs You` replies via `orca agent send` with `orca bot chats open` + clipboard fallback) and `desktopNotifications` (`Needs You` / `Error` / `Stuck Watchdog`) default to `false`, and `workspace:write` is used solely for `terminal.focus` / `workspace.open` teleport and fallback focus.
+- **Read-Only & Opt-In Writes**: CLI polling uses a strict `assertAllowedSubcommand()` allowlist (`execFile`, `shell: false`, plus `windowsHide: true` on Windows), ignores remote `worktree ps` `runtime:` rows, and Git History Theater uses opaque `repoId` tokens with `assertAllowedGitArgs()` (`shell: false`, zero email placeholders). On Windows, `orca.exe` discovery trusts only fixed `%LOCALAPPDATA%`/`%ProgramFiles%` CLI paths (never `PATH` or env execution overrides) and `buildMinimalSafeEnv()` passes only a minimal Windows allowlist (`APPDATA`, `SystemRoot`, sanitized `PATH`, etc.) with `ORCA_*` blocked. Both `allowQuickSend` (Quick Send & 1-click `Needs You` replies via `orca agent send` with `orca bot chats open` + clipboard fallback, plus draft target-loss send lock) and `desktopNotifications` (`Needs You` / `Error` / `Stuck Watchdog`) default to `false`, and `workspace:write` is used solely for `terminal.focus` / `workspace.open` teleport and fallback focus. Paired machine bots are read solely from `bot list --json`, masked in **Redact Mode** (`Machine #N` / `기기 #N` / `设备 #N`) with bidi/invisible characters stripped, and rejected by Quick Send / Needs You / XP RPCs.
 - **Zero External Network**: Isolated custom editor frame (`frame: "isolated"`) with `connect-src 'none'`; all audio, particles, PNG photo cards, Creator Studio re-encoding, and XP storage run 100% locally.
 - **PII Scrubbing & Redact Mode**: Secrets, tokens, emails, cards, and 12-digit AWS account IDs are masked before storage or rendering; `botWorld.weeklyTrend`, `botWorld.rpg.v1`, `botWorld.creator.v1`, and `botWorld.raid.v1` enforce strict schemas with zero PII.
 - **XSS-Safe DOM**: Built exclusively with `textContent` and `createTextNode` (zero `innerHTML` or `eval`).

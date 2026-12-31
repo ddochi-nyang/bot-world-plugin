@@ -444,6 +444,8 @@ export type UiDictionary = {
   teleportFailedToast: (reason?: string) => string;
   quickSendTitle: string;
   quickSendTargetAria: string;
+  quickSendSelectTargetOption: string;
+  quickSendTargetLostTooltip: string;
   quickSendPlaceholder: string;
   quickSendButton: string;
   quickSendSending: string;
@@ -1050,6 +1052,9 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
       reason ? `Unable to jump (${reason})` : 'Unable to jump to target in Orca',
     quickSendTitle: 'Quick Send',
     quickSendTargetAria: 'Target bot',
+    quickSendSelectTargetOption: 'Select target bot…',
+    quickSendTargetLostTooltip:
+      'Previous target bot is no longer available. Select a bot before sending.',
     quickSendPlaceholder: 'Message selected bot… (Enter to send)',
     quickSendButton: '✈ Send',
     quickSendSending: 'Sending…',
@@ -1736,6 +1741,9 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
       reason ? `이동하지 못했습니다 (${reason})` : 'Orca에서 해당 대상으로 이동할 수 없습니다',
     quickSendTitle: '빠른 전송',
     quickSendTargetAria: '대상 봇',
+    quickSendSelectTargetOption: '대상 봇 선택…',
+    quickSendTargetLostTooltip:
+      '기존 대상 봇이 사라졌습니다. 전송할 봇을 다시 선택해 주세요.',
     quickSendPlaceholder: '선택한 봇에게 메시지 보내기… (Enter 전송)',
     quickSendButton: '✈ 전송',
     quickSendSending: '전송 중…',
@@ -2417,6 +2425,8 @@ export const UI_STRINGS: Readonly<Record<UiLocale, UiDictionary>> = {
     teleportFailedToast: (reason) => (reason ? `无法跳转（${reason}）` : '无法在 Orca 中跳转至目标'),
     quickSendTitle: '快捷发送',
     quickSendTargetAria: '目标机器人',
+    quickSendSelectTargetOption: '选择目标机器人…',
+    quickSendTargetLostTooltip: '原目标机器人已不可用，请先重新选择发送对象。',
     quickSendPlaceholder: '给选中的机器人发消息…（回车发送）',
     quickSendButton: '✈ 发送',
     quickSendSending: '发送中…',

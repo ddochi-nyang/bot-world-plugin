@@ -271,6 +271,9 @@ export class QuickSendBar {
   private currentDemoMode = false;
   private currentSending = false;
   private remoteSelected = false;
+  private targetLostWithDraft = false;
+  private currentValidBotIds: Set<string> = new Set();
+  private lastState: QuickSendBarState | null = null;
 
   constructor(options: {
     compact?: boolean;
@@ -286,8 +289,9 @@ export class QuickSendBar {
       onChange: () => {
         const val = this.targetSelect.value;
         this.lastTargetBotId = val || null;
-        if (val && this.onSelectBot) {
-          this.onSelectBot(val);
+        if (val && this.currentValidBotIds.has(val)) {
+          this.confirmTargetSelection(val);
+          this.onSelectBot?.(val);
         }
       },
     }) as HTMLSelectElement;
@@ -297,6 +301,11 @@ export class QuickSendBar {
       className: 'bw-quicksend-input',
       maxLength: 500,
       placeholder: 'Message selected bot… (Enter to send)',
+      onInput: () => {
+        if (this.targetLostWithDraft && !this.hasDraft() && this.lastState) {
+          this.update(this.lastState);
+        }
+      },
       onKeyDown: (ev) => {
         if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && ev.keyCode !== 229) {
           ev.preventDefault();
@@ -341,20 +350,40 @@ export class QuickSendBar {
     );
   }
 
+  hasDraft(): boolean {
+    return this.input.value.trim().length > 0;
+  }
+
+  confirmTargetSelection(botId?: string): void {
+    const targetId = botId ?? this.lastState?.selectedBotId ?? null;
+    if (!targetId || !this.currentValidBotIds.has(targetId)) {
+      return;
+    }
+    this.targetLostWithDraft = false;
+    if (this.lastState) {
+      this.update({
+        ...this.lastState,
+        selectedBotId: targetId,
+      });
+    }
+  }
+
   private submit(): void {
-    if (this.currentSending || this.remoteSelected) return;
+    if (this.currentSending || this.remoteSelected || this.targetLostWithDraft) return;
     const targetId = this.targetSelect.value;
     const msg = this.input.value.trim();
-    if (!targetId || msg.length === 0) return;
+    if (!targetId || !this.currentValidBotIds.has(targetId) || msg.length === 0) return;
     this.onSend(targetId, msg);
   }
 
   clearInput(): void {
     this.input.value = '';
+    this.targetLostWithDraft = false;
   }
 
   update(state: QuickSendBarState): void {
     const s = tStrings(state.locale);
+    this.lastState = state;
     this.currentAllowQuickSend = state.allowQuickSend;
     this.currentDemoMode = state.demoMode;
     this.currentSending = state.sending;
@@ -378,10 +407,28 @@ export class QuickSendBar {
           : scrubAll(snapshot.bots[id].name),
       }));
 
-    const sig = optPairs.map((o) => `${o.id}:${o.label}`).join('|');
+    this.currentValidBotIds = new Set(optPairs.map((o) => o.id));
+    const draft = this.hasDraft();
+    const previousTargetLost =
+      this.lastTargetBotId !== null && !this.currentValidBotIds.has(this.lastTargetBotId);
+
+    if (previousTargetLost && draft) {
+      this.targetLostWithDraft = true;
+      this.lastTargetBotId = null;
+    } else if (!draft) {
+      this.targetLostWithDraft = false;
+    }
+
+    const localeChanged = this.lastLocale !== state.locale;
+    const sig = `${this.targetLostWithDraft ? `lost:${s.quickSendSelectTargetOption}|` : ''}${optPairs.map((o) => `${o.id}:${o.label}`).join('|')}`;
     if (sig !== this.lastOptionSig) {
       this.lastOptionSig = sig;
       clearChildren(this.targetSelect);
+      if (this.targetLostWithDraft) {
+        this.targetSelect.appendChild(
+          el('option', { value: '', disabled: true }, s.quickSendSelectTargetOption) as HTMLOptionElement
+        );
+      }
       for (const pair of optPairs) {
         this.targetSelect.appendChild(
           el('option', { value: pair.id }, pair.label) as HTMLOptionElement
@@ -389,22 +436,22 @@ export class QuickSendBar {
       }
     }
 
-    const desiredTarget =
-      state.selectedBotId && optPairs.some((o) => o.id === state.selectedBotId)
+    const desiredTarget = this.targetLostWithDraft
+      ? ''
+      : state.selectedBotId && this.currentValidBotIds.has(state.selectedBotId)
         ? state.selectedBotId
-        : this.lastTargetBotId && optPairs.some((o) => o.id === this.lastTargetBotId)
+        : this.lastTargetBotId && this.currentValidBotIds.has(this.lastTargetBotId)
           ? this.lastTargetBotId
           : (optPairs[0]?.id ?? '');
 
-    if (desiredTarget && this.targetSelect.value !== desiredTarget) {
+    if (this.targetSelect.value !== desiredTarget) {
       this.targetSelect.value = desiredTarget;
     }
     this.lastTargetBotId = desiredTarget || null;
 
-    if (this.lastLocale !== state.locale) {
+    if (localeChanged) {
       this.lastLocale = state.locale;
       this.targetSelect.setAttribute('aria-label', s.quickSendTargetAria);
-      setTooltip(this.targetSelect, s.tipQuickSendTarget);
       this.input.placeholder = s.quickSendPlaceholder;
       this.input.setAttribute('aria-label', s.quickSendTitle);
 
@@ -428,11 +475,18 @@ export class QuickSendBar {
       }
     }
 
-    const canSend = optPairs.length > 0 && (state.demoMode || state.allowQuickSend);
+    const hasTarget = desiredTarget.length > 0;
+    const canSend = hasTarget && optPairs.length > 0 && (state.demoMode || state.allowQuickSend);
     this.sendBtn.textContent = state.sending ? s.quickSendSending : s.quickSendButton;
-    this.sendBtn.disabled = state.sending || optPairs.length === 0 || (!state.demoMode && !state.allowQuickSend);
+    this.sendBtn.disabled =
+      state.sending || !hasTarget || optPairs.length === 0 || (!state.demoMode && !state.allowQuickSend);
     this.targetSelect.disabled = optPairs.length === 0;
     this.input.disabled = optPairs.length === 0;
+
+    setTooltip(
+      this.targetSelect,
+      this.targetLostWithDraft ? s.quickSendTargetLostTooltip : s.tipQuickSendTarget
+    );
 
     if (!state.demoMode && !state.allowQuickSend) {
       this.readOnlyBadge.textContent = s.quickSendReadOnlyBadge;
@@ -443,7 +497,14 @@ export class QuickSendBar {
     } else {
       this.readOnlyBadge.classList.add('bw-hidden');
       clearTooltip(this.readOnlyBadge);
-      setTooltip(this.sendBtn, canSend ? s.tipQuickSendSend : s.quickSendButton);
+      setTooltip(
+        this.sendBtn,
+        this.targetLostWithDraft
+          ? s.quickSendTargetLostTooltip
+          : canSend
+            ? s.tipQuickSendSend
+            : s.quickSendButton
+      );
       clearTooltip(this.input);
     }
   }

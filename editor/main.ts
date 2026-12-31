@@ -279,6 +279,7 @@ let demoCustomPositions: Record<string, DeskCoordinate> = {};
 let demoZones: TeamZone[] = [];
 let demoShowZones = true;
 let demoSelectedBotId: string | null = null;
+let lastResolvedBotId: string | null = null;
 let liveCreatorAssets: CreatorAssetsState = createEmptyCreatorAssetsState();
 let demoCreatorAssets: CreatorAssetsState = createEmptyCreatorAssetsState();
 let lastCreatorFetchedAtMs = -1;
@@ -625,6 +626,8 @@ stageWrap.addEventListener('pointermove', (ev) => {
 const quickSendBar = new QuickSendBar({
   onSelectBot: (botId) => {
     state.selectionCleared = false;
+    lastResolvedBotId = botId;
+    quickSendBar.confirmTargetSelection(botId);
     if (isDemoMode()) {
       demoSelectedBotId = botId;
     } else {
@@ -836,6 +839,8 @@ root.appendChild(creatorBackdrop);
 const renderer = new StageRenderer(canvasEl, {
   onSelectBot: (botId) => {
     state.selectionCleared = false;
+    lastResolvedBotId = botId;
+    quickSendBar.confirmTargetSelection(botId);
     if (isDemoMode()) {
       demoSelectedBotId = botId;
     } else {
@@ -1353,6 +1358,8 @@ function syncRaidLoop(): void {
 const petRenderer = new PetTerrariumRenderer(petCanvasEl, {
   onSelectAndPet: (botId) => {
     state.selectionCleared = false;
+    lastResolvedBotId = botId;
+    quickSendBar.confirmTargetSelection(botId);
     if (isDemoMode()) {
       demoSelectedBotId = botId;
     } else {
@@ -1863,16 +1870,24 @@ function updateStageOverlayLabel(): void {
 
 function resolveSelectedBotId(snap: WorldSnapshot): string | null {
   if (state.selectionCleared) {
+    lastResolvedBotId = null;
     return null;
   }
-  let selectedId = isDemoMode() ? demoSelectedBotId : state.docData.selectedBotId;
+  const explicitId = isDemoMode() ? demoSelectedBotId : state.docData.selectedBotId;
+  let selectedId = explicitId ?? lastResolvedBotId;
   if (selectedId && !Object.hasOwn(snap.bots, selectedId)) {
+    if (quickSendBar.hasDraft()) {
+      state.selectionCleared = true;
+      lastResolvedBotId = null;
+      return null;
+    }
     selectedId = null;
   }
   if (!selectedId) {
     selectedId =
       snap.botOrder.find((id) => Object.hasOwn(snap.bots, id)) ?? Object.keys(snap.bots)[0] ?? null;
   }
+  lastResolvedBotId = selectedId;
   return selectedId;
 }
 
@@ -2465,6 +2480,8 @@ function cycleFocusSpotlight(): void {
   const nextId = pickNextFocusBotId(snap, currentId, activeFilter);
   if (!nextId) return;
   state.selectionCleared = false;
+  lastResolvedBotId = nextId;
+  quickSendBar.confirmTargetSelection(nextId);
   if (isDemoMode()) {
     demoSelectedBotId = nextId;
   } else {
@@ -2511,6 +2528,8 @@ function toggleFollowCam(): void {
   }
   if (targetId !== selectedId) {
     state.selectionCleared = false;
+    lastResolvedBotId = targetId;
+    quickSendBar.confirmTargetSelection(targetId);
     if (isDemoMode()) {
       demoSelectedBotId = targetId;
     } else {
@@ -3186,6 +3205,7 @@ function syncDemoInterval(): void {
 function enterDemoMode(): void {
   if (isDemoMode()) return;
   state.selectionCleared = false;
+  lastResolvedBotId = null;
   demoThemeId = state.docData.themeId ?? livePayload.activeTheme;
   demoAtmosphereMode = state.docData.atmosphereMode ?? livePayload.atmosphereMode ?? 'auto';
   demoWeatherMode = state.docData.weatherMode ?? livePayload.weatherMode ?? 'auto';
@@ -3243,6 +3263,7 @@ function exitDemoMode(): void {
     raidTimerId = null;
   }
   state.selectionCleared = false;
+  lastResolvedBotId = null;
   demoSession = null;
   demoCreatorAssets = createEmptyCreatorAssetsState();
   demoCustomPositions = {};
@@ -4068,6 +4089,7 @@ const handleKeyDown = (ev: KeyboardEvent): void => {
         renderUi();
       } else {
         state.selectionCleared = true;
+        lastResolvedBotId = null;
         if (isDemoMode()) {
           demoSelectedBotId = null;
         } else {

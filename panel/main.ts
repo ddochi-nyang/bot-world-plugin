@@ -731,6 +731,7 @@ const renderer = new StageRenderer(canvasEl, {
   onSelectBot: (botId) => {
     state.selectionCleared = false;
     state.selectedBotId = botId;
+    quickSendBar.confirmTargetSelection(botId);
     state.activeTab = 'detail';
     if (renderer.camera.followBotId && renderer.camera.followBotId !== botId) {
       renderer.camera.setFollowBot(botId);
@@ -759,6 +760,7 @@ const petRenderer = new PetTerrariumRenderer(petCanvasEl, {
   onSelectAndPet: (botId) => {
     state.selectionCleared = false;
     state.selectedBotId = botId;
+    quickSendBar.confirmTargetSelection(botId);
     state.activeTab = 'detail';
     soundscape.playCue('task_done', { suppressed: false });
     void awardBotRpgXp(botId, 'headpat').catch(() => {});
@@ -2299,6 +2301,7 @@ function cycleFocusSpotlight(): void {
   if (!nextId) return;
   state.selectionCleared = false;
   state.selectedBotId = nextId;
+  quickSendBar.confirmTargetSelection(nextId);
   state.activeTab = 'detail';
   renderUi();
   renderer.focusBot(nextId);
@@ -2340,6 +2343,7 @@ function toggleFollowCam(): void {
   if (targetId !== state.selectedBotId) {
     state.selectionCleared = false;
     state.selectedBotId = targetId;
+    quickSendBar.confirmTargetSelection(targetId);
   }
   renderer.toggleFollow(targetId);
   renderUi();
@@ -2560,6 +2564,9 @@ function renderUi(): void {
 
   // Ensure selectedBotId points to an existing bot or first bot unless explicitly cleared
   if (state.selectedBotId && !Object.hasOwn(snap.bots, state.selectedBotId)) {
+    if (quickSendBar.hasDraft()) {
+      state.selectionCleared = true;
+    }
     state.selectedBotId = null;
   }
   if (!state.selectedBotId && !state.selectionCleared) {
@@ -2741,6 +2748,7 @@ function renderUi(): void {
     onSelectBot: (botId) => {
       state.selectionCleared = false;
       state.selectedBotId = botId;
+      quickSendBar.confirmTargetSelection(botId);
       state.activeTab = 'detail';
       if (renderer.camera.followBotId && renderer.camera.followBotId !== botId) {
         renderer.camera.setFollowBot(botId);

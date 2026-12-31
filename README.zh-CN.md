@@ -4,7 +4,7 @@
 
 **将你的 Orca bots 和实时子工作者变成一个生动的等距办公室、口袋宠物生态缸、广播色度栏和本地 Bot RPG — 默认只读，零外部网络调用。**
 
-![Version 1.1.0](https://img.shields.io/badge/version-1.1.0-2563eb) ![Orca >= 1.4.265](https://img.shields.io/badge/Orca-%3E%3D1.4.265-0f766e) ![License MIT](https://img.shields.io/badge/license-MIT-475569) ![Privacy First](https://img.shields.io/badge/privacy--first-zero%20external%20network-16a34a)
+![Version 1.2.0](https://img.shields.io/badge/version-1.2.0-2563eb) ![Orca >= 1.4.265](https://img.shields.io/badge/Orca-%3E%3D1.4.265-0f766e) ![License MIT](https://img.shields.io/badge/license-MIT-475569) ![Privacy First](https://img.shields.io/badge/privacy--first-zero%20external%20network-16a34a)
 
 ![Bot World live preview](assets/showcase/preview.gif)
 
@@ -48,6 +48,9 @@
 - **命令与运维控制**
   - 选择性启用 **Needs You 一键决策回复**（`allowQuickSend` 默认 `false`，Demo 中即时生效）和**卡住 Bot 看门狗**（`stuckThresholdMin` 默认 `15` 分钟：桌面 `⏳` 徽章、详情横幅和 15 分钟冷却的脱敏安全系统通知）。
   - 24 小时办公室摘要 (`I`) 内一键**每日站会 Markdown 导出**。
+- **配对设备显示与多语言界面 (`en` / `ko` / `zh`)**
+  - 在舞台、宠物模式与详情面板中展示配对服务器与客户端上运行的 bot（`showPairedMachines`，默认 `true`），附带设备徽章与 `远程 / 未知` 状态、离线服务器保留及严格的本地隔离（不参与快速发送/Needs You RPC、XP、徽章、协作网络、报告与本地时间线存储）。
+  - 完整支持 **English**、**한국어** 与 **简体中文 (`zh`)** 界面（快捷键 `L` 或 `language` 设置，`auto` 自动跟随 Orca 语言）。
 - **回放、摘要与隐私优先设计**
   - 拖动 24 小时快照、播放 **10 秒每日延时**、查看 **24 小时办公室摘要** (`I`)（含每日 MVP、Bot 成长和 **7 天周趋势**），或保存 **PNG 照片卡片** (`P`)。
   - 默认只读，一键**脱敏模式** (`R`)，严格 `connect-src 'none'` CSP 零外部网络，快速发送和 OS 桌面通知均为选择性启用。
@@ -122,7 +125,7 @@
 
 ## 安全与隐私摘要
 
-- **只读与选择性写入**：CLI 轮询使用严格的 `assertAllowedSubcommand()` 白名单（`execFile`，`shell: false`），Git 历史剧场使用不透明 `repoId` 令牌配合 `assertAllowedGitArgs()`（`shell: false`，零邮箱占位符）。`allowQuickSend`（快速发送与一键 `Needs You` 回复，通过 `orca agent send` 配合 `orca bot chats open` + 剪贴板回退）和 `desktopNotifications`（`Needs You` / `Error` / `Stuck Watchdog`）均默认为 `false`，`workspace:write` 仅用于 `terminal.focus` / `workspace.open` 传送和回退聚焦。
+- **只读与选择性写入**：CLI 轮询使用严格的 `assertAllowedSubcommand()` 白名单（`execFile`，`shell: false`，Windows 下启用 `windowsHide: true`）并忽略远程 `worktree ps` 的 `runtime:` 行，Git 历史剧场使用不透明 `repoId` 令牌配合 `assertAllowedGitArgs()`（`shell: false`，零邮箱占位符）。在 Windows 上仅信任固定 `%LOCALAPPDATA%`/`%ProgramFiles%` CLI 路径下的 `orca.exe`（拒绝 `PATH`/环境变量覆盖与符号链接/NTFS 联接点），且 `buildMinimalSafeEnv()` 仅传递最小 Windows 环境变量白名单并屏蔽 `ORCA_*`。`allowQuickSend`（快速发送与一键 `Needs You` 回复，通过 `orca agent send` 配合 `orca bot chats open` + 剪贴板回退，并在草稿撰写期间目标 bot 删除时锁定发送）和 `desktopNotifications`（`Needs You` / `Error` / `Stuck Watchdog`）均默认为 `false`，`workspace:write` 仅用于 `terminal.focus` / `workspace.open` 传送和回退聚焦。配对设备 bot 仅从 `bot list --json` 读取，在**脱敏模式**下遮蔽为 `设备 #N` 并清除不可见/双向控制字符，且不可用于快速发送、Needs You 或 XP RPC。
 - **零外部网络**：隔离自定义编辑器框架（`frame: "isolated"`）配合 `connect-src 'none'`；所有音频、粒子、PNG 照片卡片、创作者工作室重编码和 XP 存储均 100% 本地运行。
 - **PII 清洗与脱敏模式**：密钥、令牌、邮箱、卡片和 12 位 AWS 账户 ID 在存储或渲染前被遮蔽；`botWorld.weeklyTrend`、`botWorld.rpg.v1`、`botWorld.creator.v1` 和 `botWorld.raid.v1` 强制严格 schema，零 PII。
 - **XSS 安全 DOM**：完全使用 `textContent` 和 `createTextNode` 构建（零 `innerHTML` 或 `eval`）。

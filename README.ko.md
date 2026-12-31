@@ -4,7 +4,7 @@
 
 **Orca 봇과 실시간 서브 워커의 협업을 아이소메트릭 가상 사무실, 포켓 펫 테라리움, 방송용 크로마키 펫 바, 로컬 봇 RPG로 시각화합니다 — 기본 읽기 전용이며 외부 네트워크 통신이 없습니다.**
 
-![Version 1.1.1](https://img.shields.io/badge/version-1.1.1-2563eb) ![Orca >= 1.4.265](https://img.shields.io/badge/Orca-%3E%3D1.4.265-0f766e) ![License MIT](https://img.shields.io/badge/license-MIT-475569) ![Privacy First](https://img.shields.io/badge/privacy--first-zero%20external%20network-16a34a)
+![Version 1.2.0](https://img.shields.io/badge/version-1.2.0-2563eb) ![Orca >= 1.4.265](https://img.shields.io/badge/Orca-%3E%3D1.4.265-0f766e) ![License MIT](https://img.shields.io/badge/license-MIT-475569) ![Privacy First](https://img.shields.io/badge/privacy--first-zero%20external%20network-16a34a)
 
 ![Bot World live preview](assets/showcase/preview.gif)
 
@@ -48,6 +48,9 @@
 - **운영 제어 및 스탠드업 내보내기**
   - 옵트인 **결정 대기 1클릭 응답**(`allowQuickSend` 기본 `false`, 데모 즉시 체험)과 **멈춤 봇 감시(Stuck Bot Watchdog)**(`stuckThresholdMin` 기본 15분: 책상 `⏳` 배지 · 상세 배너 · 15분 쿨다운 마스킹 알림)를 제공합니다.
   - 24시간 오피스 리포트(`I`)에서 **일간 스탠드업 Markdown 내보내기**를 1클릭으로 복사합니다.
+- **페어링 머신 표시 및 다국어 UI (`en` / `ko` / `zh`)**
+  - 페어링된 서버·클라이언트에서 실행 중인 봇을 기기 배지와 `원격 / 알 수 없음` 상태로 표시하며(`showPairedMachines`, 기본 `true`), 오프라인 서버 유지와 로컬 전용 격리(빠른 전송·결정 대기 RPC, XP, 배지, 협업 링크, 리포트, 저장 타임라인에서 제외)를 적용합니다.
+  - **English**, **한국어**, **简体中文 (`zh`)** UI를 모두 지원하며 `L` 단축키 또는 `language` 설정(`auto`는 Orca 로캘 연동)으로 전환할 수 있습니다.
 - **리플레이, 다이제스트와 프라이버시**
   - 24시간 스냅샷 탐색, **10초 일간 타임랩스**, **24시간 오피스 리포트(`I`)**(오늘의 MVP, 봇 성장·레벨, **7일 주간 추이**, Markdown 복사), **PNG 포토 카드(`P`)** 저장을 제공합니다.
   - 기본 읽기 전용, 원클릭 **가림 모드(`R`)**, `connect-src 'none'` CSP, 옵트인 빠른 전송 및 OS 데스크톱 알림 보호 장치를 적용합니다.
@@ -122,7 +125,7 @@
 
 ## 보안 및 프라이버시 요약
 
-- **기본 읽기 전용 및 옵트인 쓰기**: CLI 조회는 `assertAllowedSubcommand()` 허용 목록(`execFile`, `shell: false`, Windows `windowsHide: true`)으로만 실행하며, Git 히스토리 극장은 불투명 `repoId`와 `assertAllowedGitArgs()` 읽기 전용 `git` 명령(이메일 미수집)만 허용합니다. Windows에서는 고정 `%LOCALAPPDATA%`/`%ProgramFiles%` CLI 경로의 `orca.exe`만 검증(`PATH`·환경 변수 실행 경로 미신뢰, 심볼릭 링크·NTFS 정션 거부)하고 `buildMinimalSafeEnv()`는 최소 Windows 안전 변수(`APPDATA`, `SystemRoot`, 정제된 `PATH` 등)만 전달해 `ORCA_*`와 시크릿을 차단합니다. `allowQuickSend`(빠른 전송 및 1클릭 `결정 대기` 응답 — `orca agent send` 직접 전송 및 `orca bot chats open`/클립보드 폴백)와 `desktopNotifications`(`결정 대기` / `오류` / `멈춤 감시`)는 모두 기본값이 `false`이며, `workspace:write`는 `terminal.focus` / `workspace.open` 1클릭 이동과 폴백 포커스에만 사용합니다.
+- **기본 읽기 전용 및 옵트인 쓰기**: CLI 조회는 `assertAllowedSubcommand()` 허용 목록(`execFile`, `shell: false`, Windows `windowsHide: true`)으로만 실행하며 `worktree ps`의 원격 `runtime:` 행을 제외합니다. Git 히스토리 극장은 불투명 `repoId`와 `assertAllowedGitArgs()` 읽기 전용 `git` 명령(이메일 미수집)만 허용합니다. Windows에서는 고정 `%LOCALAPPDATA%`/`%ProgramFiles%` CLI 경로의 `orca.exe`만 검증(`PATH`·환경 변수 실행 경로 미신뢰, 심볼릭 링크·NTFS 정션 거부)하고 `buildMinimalSafeEnv()`는 최소 Windows 안전 변수(`APPDATA`, `SystemRoot`, 정제된 `PATH` 등)만 전달해 `ORCA_*`와 시크릿을 차단합니다. `allowQuickSend`(빠른 전송 및 1클릭 `결정 대기` 응답 — `orca agent send` 직접 전송 및 `orca bot chats open`/클립보드 폴백, 작성 중 대상 봇 삭제 시 전송 차단)와 `desktopNotifications`(`결정 대기` / `오류` / `멈춤 감시`)는 모두 기본값이 `false`이며, `workspace:write`는 `terminal.focus` / `workspace.open` 1클릭 이동과 폴백 포커스에만 사용합니다. 페어링 머신 봇은 `bot list --json`에서만 읽어 오며, 가림 모드에서 `기기 #N`으로 마스킹하고 제어·비가시 문자를 제거하며 빠른 전송·결정 대기·XP RPC 대상에서 제외합니다.
 - **외부 네트워크 통신 없음**: 격리된 에디터 프레임(`frame: "isolated"`)과 `connect-src 'none'` CSP를 적용해 오디오, 날씨 입자, PNG 포토 카드, 크리에이터 스튜디오 이미지 재인코딩, XP 저장이 전부 로컬에서 동작합니다.
 - **개인정보 마스킹 및 가림 모드**: 비밀 키, 토큰, 이메일, 카드번호, 12자리 AWS 계정 ID를 저장·렌더링 전에 마스킹하며 `botWorld.weeklyTrend`, `botWorld.rpg.v1`, `botWorld.creator.v1`, `botWorld.raid.v1`에는 개인정보를 저장하지 않습니다.
 - **XSS 방지 DOM**: `textContent`와 `createTextNode`만 사용해 렌더링합니다(`innerHTML`, `eval` 미사용).

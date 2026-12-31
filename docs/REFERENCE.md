@@ -1,6 +1,6 @@
 [English README](../README.md) · [한국어 README](../README.ko.md) · [中文 README](../README.zh-CN.md) · **Full Reference**
 
-# Bot World Technical Reference (`v1.1.1`)
+# Bot World Technical Reference (`v1.2.0`)
 
 Complete reference for plugin settings, keyboard shortcuts, Bot RPG mechanics, security architecture, verification commands, and release history.
 
@@ -128,7 +128,7 @@ Bot World is built as a **read-only-by-default**, zero-egress plugin with strict
   - `worktree ps --since <dur> --json`
   - `orchestration inbox --limit <n> --full --json`, `orchestration worker-list --limit <n> [--cursor <c>] --full --json`, `orchestration run-list --full --json`
   - `automations list --json`, `automations runs --json`
-- **Paired Machines (`showPairedMachines`)**: `src/paired-machines.ts` reads them from the `bot list --json` output above, so no other command runs for them. Orca does not report what their bots are doing, so they show as `Remote / unknown` and stay out of messages, notifications, XP, badges, collaboration links, reports, the stored timeline, and the bot counts in the toolbar, status bar, and photo card. Up to 64 of them on up to 8 machines are shown; when there are more, each machine gets an equal share. **Redact Mode** shows machine names as `Machine #N` / `기기 #N` / `设备 #N`, and Orca's own ids for the machines never reach the UI or storage.
+- **Paired Machines (`showPairedMachines`)**: `src/paired-machines.ts` reads them from the `bot list --json` output above, so no other command runs for them, and `applyWorktreePs` skips remote `worktree ps` rows whose `hostId` starts with `runtime:`. Orca does not report what their bots are doing, so they show as `Remote / unknown` and stay out of messages, notifications, XP, badges, collaboration links, reports, the stored timeline, and the bot counts in the toolbar, status bar, and photo card. Up to 64 of them on up to 8 machines are shown; when there are more, each machine gets an equal share. **Redact Mode** shows machine names as `Machine #N` / `기기 #N` / `设备 #N`, invisible/bidi control characters and blank Braille (`U+2800`) names are stripped, and Orca's own ids for the machines never reach the UI or storage.
   - `bots[].server` and `unreachable[]` are servers this machine is paired to. One that does not answer keeps its last known bots on stage, greyed out, until it answers again or is unpaired.
   - `clients[]` are machines paired to this one. Orca lists them only while they are connected, so a machine that disconnects leaves the stage together with its bots, and comes back when it reconnects.
   - A slow or failing `bot list` does not hold up polling. After two failures in a row, all paired machines are greyed out until a call works again. This machine's own bots do not depend on it, because `worktree ps` names them on every tick. A restart of Orca clears the paired machines until the new runtime has listed them.
@@ -160,7 +160,13 @@ orca plugin test . --json
 
 ---
 
-## Release History (`v0.1.0` → `v1.1.1`)
+## Release History (`v0.1.0` → `v1.2.0`)
+
+- **`v1.2.0`**: **Paired Machines Multi-Host Display (`#7`), Simplified Chinese UI (`#4`) & Chinese README (`#3`), plus Post-Merge Hardening** — added `showPairedMachines` (default `true`) displaying paired server/client bots with colored machine badges (`Remote / unknown`), offline server retention, strict local-only isolation (excluding paired bots from Quick Send/Needs You/XP/events/reports/timeline), and Redact Mode `Machine #N` / `기기 #N` / `设备 #N` masking; added full Simplified Chinese (`zh`) UI localization (`language`: `auto`/`en`/`ko`/`zh`) and `README.zh-CN.md`; and hardened polling/UI edge cases:
+  - Preserved newer `worktree ps` local `botOrder`, names, and unpaused states when an older `bot list` resolves late (avoiding transient disappearance and fake `BotPaused` events).
+  - Locked `QuickSendBar` submission whenever a composed draft's target local bot disappears (including through 0-bot gaps, consecutive deletions, and remote/invalid selections) until explicit local target confirmation (`confirmTargetSelection`) or clearing the draft.
+  - Added a 2-consecutive-miss deletion guard for `worktree ps`, clean removal when the last local bot is deleted and confirmed by empty `bot list`, residual `removeBot` cleanup (`namedByPs`, `polledBots`, `ownerBotName`-matched items, `chatIndex`, `runBotIndex`), immediate empty-office `initialSyncComplete`, and `hasValidEnvelopeResult` guards against non-ok/null envelopes.
+  - Tightened `INVISIBLE_CHAR_RE` (preserving emoji/keycap sequences while stripping stray `[\ufe00-\ufe0d]` and blank `U+2800`), made `freeBotId` truncation codepoint-safe across surrogate boundaries, and skipped remote `worktree ps` rows (`hostId: "runtime:..."`).
 
 - **`v1.1.1`**: **Windows Offline Support & Patch Release (`#2`)** — added `win32` trusted `orca.exe` discovery and verification over fixed `%LOCALAPPDATA%` / `%ProgramFiles%` / `%ProgramW6432%` / `%USERPROFILE%` CLI paths (rejecting `PATH`/env execution overrides, non-`.exe` scripts, UNC/`..`, symlinks, and NTFS junctions, with `shell: false` and `windowsHide: true`), case-insensitive `buildMinimalSafeEnv()` Windows allowlist (`APPDATA`, `SystemRoot`, sanitized `PATH`, `ORCA_*` blocked), optional DI hooks for cross-platform `win32` regression testing, CRLF normalization in UI source assertions, and narrow Windows timer stabilization.
 

@@ -153,7 +153,8 @@ export function applyStatus(snapshot: WorldSnapshot, env: CliEnvelope<unknown>):
 function mergeRawBots(
   snapshot: WorldSnapshot,
   rawBots: unknown[],
-  authoritativeOrder: boolean
+  authoritativeOrder: boolean,
+  options?: { skipBotIds?: ReadonlySet<string> }
 ): string[] {
   const validBots: RawObj[] = [];
   for (const item of rawBots) {
@@ -161,8 +162,11 @@ function mergeRawBots(
     if (!obj) continue;
     // Bots on a paired server come in the same list. paired-machines.ts reads those.
     if (obj.server !== undefined && obj.server !== null) continue;
+    const hostId = asStr(obj.hostId);
+    if (hostId && hostId.startsWith('runtime:')) continue;
     const id = asStr(obj.id);
     if (!id || !isSafeKey(id)) continue;
+    if (options?.skipBotIds?.has(id)) continue;
     validBots.push(obj);
   }
 
@@ -204,6 +208,8 @@ function mergeRawBots(
       entry.specialty = cleanSpecialty;
       if (paused) {
         entry.status = { kind: 'Paused' };
+      } else if (entry.status.kind === 'Paused') {
+        entry.status = { kind: 'Idle' };
       }
     }
   }
@@ -211,19 +217,42 @@ function mergeRawBots(
 }
 
 /** Returns the ids of the bots it names on this computer. */
-export function applyBotList(snapshot: WorldSnapshot, env: CliEnvelope<unknown>): string[] {
+export function applyBotList(
+  snapshot: WorldSnapshot,
+  env: CliEnvelope<unknown>,
+  options?: { skipBotIds?: ReadonlySet<string> }
+): string[] {
   applyRuntimeMeta(snapshot, env._meta?.runtimeId ?? null);
   const res = asObj(env.result);
   if (!res) return [];
-  return mergeRawBots(snapshot, asArray(res.bots), true);
+  return mergeRawBots(snapshot, asArray(res.bots), true, options);
 }
 
-/** Takes out a bot that was deleted in Orca, with its items. */
+/** Takes out a bot that was deleted in Orca, with its items and index entries. */
 export function removeBot(snapshot: WorldSnapshot, botId: string): void {
+  const removed = safeGet(snapshot.bots, botId);
   safeDelete(snapshot.bots, botId);
   snapshot.botOrder = snapshot.botOrder.filter((id) => id !== botId);
+  const removedName = removed?.name;
+  const nameStillUsed =
+    removedName !== undefined &&
+    Object.values(snapshot.bots).some((bot) => bot.name === removedName);
   for (const [uid, item] of Object.entries(snapshot.items)) {
-    if (item.ownerBotId === botId) safeDelete(snapshot.items, uid);
+    if (
+      item.ownerBotId === botId ||
+      (!nameStillUsed &&
+        removedName !== undefined &&
+        item.ownerBotName === removedName &&
+        (!item.ownerBotId || !safeGet(snapshot.bots, item.ownerBotId)))
+    ) {
+      safeDelete(snapshot.items, uid);
+    }
+  }
+  for (const [chatId, mappedBotId] of Object.entries(snapshot.chatIndex)) {
+    if (mappedBotId === botId) safeDelete(snapshot.chatIndex, chatId);
+  }
+  for (const [runId, mappedBotId] of Object.entries(snapshot.runBotIndex)) {
+    if (mappedBotId === botId) safeDelete(snapshot.runBotIndex, runId);
   }
 }
 
@@ -557,6 +586,8 @@ export function applyWorktreePs(snapshot: WorldSnapshot, env: CliEnvelope<unknow
   for (const rawWt of asArray(res.worktrees)) {
     const wt = asObj(rawWt);
     if (!wt) continue;
+    const hostId = asStr(wt.hostId);
+    if (hostId && hostId.startsWith('runtime:')) continue;
     const worktreeId = asStr(wt.worktreeId);
     const wtBot = asStr(wt.bot);
     const botHome = asBool(wt.botHome);
@@ -1056,6 +1087,9 @@ export function recomputeBotStatuses(
     if (bot.paused) {
       bot.status = { kind: 'Paused' };
       continue;
+    }
+    if (bot.status.kind === 'Paused') {
+      bot.status = { kind: 'Idle' };
     }
 
     if (parentAgentsByBot) {

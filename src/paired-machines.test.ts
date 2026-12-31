@@ -21,6 +21,8 @@ import { PetTerrariumRenderer } from '../shared/pet-terrarium.ts';
 import { buildPhotoCardMetadata } from '../shared/photo-card.ts';
 import { QuickSendBar } from '../shared/quick-send.ts';
 import { StageRenderer } from '../shared/stage-renderer.ts';
+import { diffSnapshots } from './events.ts';
+import { applyWorktreePs, removeBot } from './normalize.ts';
 import {
   type CliEnvelope,
   DEFAULT_CLI_TIMEOUT_MS,
@@ -33,14 +35,15 @@ import {
 import { machineTag, readPairedMachines, withPairedMachines } from './paired-machines.ts';
 import { PollerSession } from './poller.ts';
 import { TimelineBuffer } from './timeline.ts';
-import type {
-  BotState,
-  BotWorldStatePayload,
-  UiLocale,
-  WorkerState,
-  WorldEvent,
-  WorldEventRecord,
-  WorldSnapshot,
+import {
+  type BotState,
+  type BotWorldStatePayload,
+  type UiLocale,
+  type WorkerState,
+  type WorldEvent,
+  type WorldEventRecord,
+  type WorldSnapshot,
+  createEmptySnapshot,
 } from './types.ts';
 import { BotWorldWorkerController, MAX_IPC_PAYLOAD_BYTES, prepareSnapshotForUi } from './worker.ts';
 
@@ -260,7 +263,10 @@ class FakeNode {
   attrs = new Map<string, string>();
   value = '';
   inert = false;
+  disabled = false;
   onClick: (() => void) | null = null;
+  onChange: (() => void) | null = null;
+  onInput: (() => void) | null = null;
   onKeyDown: ((event: Record<string, unknown>) => void) | null = null;
   private text: string;
   constructor(tagName: string, text = '') {
@@ -292,6 +298,8 @@ class FakeNode {
   }
   addEventListener(name: string, fn: () => void): void {
     if (name === 'click') this.onClick = fn;
+    if (name === 'change') this.onChange = fn;
+    if (name === 'input') this.onInput = fn;
     if (name === 'keydown') this.onKeyDown = fn;
   }
   all(className: string): FakeNode[] {
@@ -502,22 +510,28 @@ describe('Paired machines: reading `bot list`', () => {
 
   test('takes characters out of names that would hide or reorder them', () => {
     const emoji = '\u{1f469}\u{1f3fd}\u200d\u{1f4bb}\u{1f3f3}\ufe0f\u200d\u{1f308}1\ufe0f\u20e3';
+    const family = '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}';
     const [machine] = readPairedMachines({
       bots: [
         { id: 'a', name: '\u202eyrruF\u202c \u200b1', agent: 'co\u2066dex', specialty: 'Re\ufeffsearch' },
-        { id: 'b', name: `Dev ${emoji} a\u200db\ufe0f` },
+        { id: 'b', name: `Dev ${emoji} ${family} a\u200db\ufe0f` },
         { id: 'c', name: '\u200b\u3164 \ufe0f\u{e0041}' },
+        { id: 'd', name: 'bot1\ufe00 bot#\ufe01 bot*\ufe02 1\ufe0f 한글 工作站' },
+        { id: 'e', name: '\u2800' },
         { id: 'c\u200b', name: 'Looks like the one before' },
-      ].map((bot) => ({ ...bot, server: { name: '\u200b\u202e', on: 'x' } })),
+      ].map((bot) => ({ ...bot, server: { name: '\u2800\u200b\u202e', on: 'x' } })),
     });
     assert.deepEqual(
       machine.bots.map((bot) => [bot.id, bot.name, bot.agent, bot.specialty]),
       [
         ['a', 'yrruF 1', 'codex', 'Research'],
-        ['b', `Dev ${emoji} ab`, '', ''],
+        ['b', `Dev ${emoji} ${family} ab`, '', ''],
         ['c', 'c', '', ''],
+        ['d', 'bot1 bot# bot* 1 한글 工作站', '', ''],
+        ['e', 'e', '', ''],
       ]
     );
+    assert.equal(machineTag('\u2800'), '');
     const empty = { bots: {}, botOrder: [] } as unknown as WorldSnapshot;
     assert.deepEqual(machineOf(withPairedMachines(empty, [machine], false, 'en'), 'a'), {
       index: 0,
@@ -796,6 +810,8 @@ describe('Paired machines: polling', () => {
     fail = true;
     bots = [{ ...LOCAL_BOTS[0], paused: true }, CEDAR];
     await session.step(orca.client, { forceFull: true });
+    assert.deepEqual(session.snapshot.botOrder, ['l-atlas', 'l-beacon', 'l-cedar']);
+    await session.step(orca.client);
     assert.deepEqual(session.snapshot.botOrder, ['l-atlas', 'l-cedar']);
     assert.deepEqual(Object.keys(session.snapshot.bots), ['l-atlas', 'l-cedar']);
     assert.equal(session.snapshot.bots['l-atlas'].status.kind, 'Paused');
@@ -822,11 +838,368 @@ describe('Paired machines: polling', () => {
 
     bots = [LOCAL_BOTS[0], CEDAR];
     await session.step(orca.client);
-    assert.deepEqual(names(), ['Atlas', 'Cedar']);
+    assert.deepEqual(names(), ['Atlas', 'Beacon', 'Cedar']);
+    assert.deepEqual(session.snapshot.botOrder, ['l-atlas', 'l-beacon', 'l-cedar']);
     answers[1](LOCAL_RESULT);
     await flush();
     await session.step(orca.client);
     assert.deepEqual(names(), ['Atlas', 'Cedar']);
+    assert.deepEqual(session.snapshot.botOrder, ['l-atlas', 'l-cedar']);
+
+    // An older answer started before deletion that arrives AFTER Beacon was already deleted
+    // neither resurrects Beacon nor drops Delta from botOrder.
+    const answers2: Array<(result: unknown) => void> = [];
+    const orca2 = fakeOrca(() => new Promise((resolve) => answers2.push(resolve)), {
+      bots: () => bots,
+    });
+    const session2 = quickSession();
+    bots = LOCAL_BOTS;
+    await session2.step(orca2.client);
+    answers2[0](LOCAL_RESULT);
+    await flush();
+    await session2.step(orca2.client, { forceFull: true }); // starts answers2[1] while Beacon exists
+
+    bots = [LOCAL_BOTS[0], CEDAR];
+    await session2.step(orca2.client); // miss 1
+    await session2.step(orca2.client); // miss 2 -> Beacon deleted
+    assert.deepEqual(session2.snapshot.botOrder, ['l-atlas', 'l-cedar']);
+
+    bots = [LOCAL_BOTS[0], CEDAR, { ...CEDAR, id: 'l-delta', name: 'Delta' }];
+    await session2.step(orca2.client);
+    answers2[1](LOCAL_RESULT);
+    await flush();
+    await session2.step(orca2.client);
+    assert.deepEqual(session2.snapshot.botOrder, ['l-atlas', 'l-cedar', 'l-delta']);
+    assert.equal(Object.hasOwn(session2.snapshot.bots, 'l-beacon'), false);
+  });
+
+  test('a stale bot list neither reverts an unpaused bot nor emits a fake BotPaused event', async () => {
+    let bots = [{ ...LOCAL_BOTS[0], paused: true }, LOCAL_BOTS[1]];
+    const { answers, botList } = slowBotList();
+    const orca = fakeOrca(botList, { bots: () => bots });
+    const session = quickSession();
+
+    await session.step(orca.client);
+    answers[0]({ bots });
+    await flush();
+    await session.step(orca.client, { forceFull: true });
+    assert.equal(session.snapshot.bots['l-atlas'].paused, true);
+    assert.equal(session.snapshot.bots['l-atlas'].status.kind, 'Paused');
+
+    // Unpause locally after a slow botList has already been started with paused: true
+    const prevSnapshot = structuredClone(session.snapshot);
+    bots = LOCAL_BOTS;
+    await session.step(orca.client);
+    assert.equal(session.snapshot.bots['l-atlas'].paused, false);
+    assert.equal(session.snapshot.bots['l-atlas'].status.kind, 'Working');
+
+    answers[1]({ bots: [{ ...LOCAL_BOTS[0], paused: true }, LOCAL_BOTS[1]] });
+    await flush();
+    await session.step(orca.client);
+    assert.equal(session.snapshot.bots['l-atlas'].paused, false);
+    assert.notEqual(session.snapshot.bots['l-atlas'].status.kind, 'Paused');
+    const events = diffSnapshots(prevSnapshot, session.snapshot);
+    assert.equal(
+      events.some((ev) => ev.kind === 'BotPaused'),
+      false,
+      'stale botList must not trigger a fake BotPaused event'
+    );
+  });
+
+  test('keeps a local bot on a single worktree ps miss and removes it after two consecutive misses', async () => {
+    let failBotList = false;
+    let other: typeof LOCAL_BOTS | undefined = LOCAL_BOTS;
+    const orca = fakeOrca(
+      async () => {
+        if (failBotList) throw timedOut();
+        return LOCAL_RESULT;
+      },
+      { otherBots: () => other, asking: ['Beacon'] }
+    );
+    const session = quickSession();
+    await session.step(orca.client);
+    assert.deepEqual(session.snapshot.botOrder, ['l-atlas', 'l-beacon']);
+
+    // Single transient miss while bot list fails keeps Beacon
+    failBotList = true;
+    other = [LOCAL_BOTS[0]];
+    await session.step(orca.client);
+    assert.deepEqual(session.snapshot.botOrder, ['l-atlas', 'l-beacon']);
+
+    // Recovering on the next tick resets the miss count
+    other = LOCAL_BOTS;
+    await session.step(orca.client);
+    assert.deepEqual(session.snapshot.botOrder, ['l-atlas', 'l-beacon']);
+
+    // Two consecutive misses remove Beacon even while bot list keeps failing
+    other = [LOCAL_BOTS[0]];
+    await session.step(orca.client);
+    assert.deepEqual(session.snapshot.botOrder, ['l-atlas', 'l-beacon']);
+    await session.step(orca.client);
+    assert.deepEqual(session.snapshot.botOrder, ['l-atlas']);
+    assert.equal(Object.hasOwn(session.snapshot.bots, 'l-beacon'), false);
+  });
+
+  test('removes the last local bot only when both worktree ps and bot list confirm empty', async () => {
+    let bots: typeof LOCAL_BOTS = [LOCAL_BOTS[0]];
+    let other: typeof LOCAL_BOTS | undefined = [LOCAL_BOTS[0]];
+    let failBotList = false;
+    let failWorktreePs = false;
+    const orca = fakeOrca(
+      async () => {
+        if (failBotList) throw timedOut();
+        return { bots };
+      },
+      { bots: () => bots, otherBots: () => other }
+    );
+    const rawWorktreePs = orca.client.worktreePs;
+    orca.client.worktreePs = async (since) => {
+      if (failWorktreePs) throw timedOut();
+      return rawWorktreePs(since);
+    };
+
+    const session = quickSession();
+    await session.step(orca.client);
+    assert.deepEqual(session.snapshot.botOrder, ['l-atlas']);
+
+    // Transient empty otherBots while botList fails or still lists Atlas must not delete it
+    other = undefined;
+    failBotList = true;
+    await session.step(orca.client, { forceFull: true });
+    assert.deepEqual(session.snapshot.botOrder, ['l-atlas']);
+
+    failBotList = false;
+    await session.step(orca.client, { forceFull: true });
+    assert.deepEqual(session.snapshot.botOrder, ['l-atlas']);
+
+    // Failing worktree ps must not delete it even if bot list failed
+    failWorktreePs = true;
+    await session.step(orca.client, { forceFull: true });
+    assert.deepEqual(session.snapshot.botOrder, ['l-atlas']);
+
+    // When both worktree ps omits otherBots and botList succeeds with bots: [], the last bot goes
+    failWorktreePs = false;
+    bots = [];
+    await session.step(orca.client, { forceFull: true });
+    assert.deepEqual(session.snapshot.botOrder, []);
+    assert.deepEqual(session.snapshot.bots, {});
+  });
+
+  test('removeBot cleans up ownerBotName-matched items, chatIndex, runBotIndex, namedByPs, and polledBots', async () => {
+    const snap = createEmptySnapshot();
+    snap.bots['l-atlas'] = {
+      id: 'l-atlas',
+      name: 'Atlas',
+      agent: 'claude',
+      paused: false,
+      specialty: '',
+      status: { kind: 'Idle' },
+      currentTaskTitle: null,
+      currentTool: null,
+      lastActivityAt: null,
+      homeChatId: null,
+      needsYouCount: 0,
+      activeWorkerCount: 0,
+    };
+    snap.bots['l-beacon'] = {
+      ...snap.bots['l-atlas'],
+      id: 'l-beacon',
+      name: 'Beacon',
+    };
+    snap.botOrder = ['l-atlas', 'l-beacon'];
+    snap.chatIndex = { 'chat-a': 'l-atlas', 'chat-b': 'l-beacon' };
+    snap.runBotIndex = { 'run-a': 'l-atlas', 'run-b': 'l-beacon' };
+    snap.items = {
+      'item-a': {
+        uid: 'item-a',
+        number: 1,
+        ownerBotId: 'l-atlas',
+        ownerBotName: 'Atlas',
+        title: 'Keep me',
+        status: 'needs_you',
+        version: 1,
+        lastEventId: null,
+        questionPrompt: null,
+        questionOptions: [],
+        optionsCount: 0,
+        updatedAt: null,
+      },
+      'item-b-by-name': {
+        uid: 'item-b-by-name',
+        number: 2,
+        ownerBotId: '',
+        ownerBotName: 'Beacon',
+        title: 'Remove by name',
+        status: 'needs_you',
+        version: 1,
+        lastEventId: null,
+        questionPrompt: null,
+        questionOptions: [],
+        optionsCount: 0,
+        updatedAt: null,
+      },
+    };
+    removeBot(snap, 'l-beacon');
+    assert.deepEqual(snap.botOrder, ['l-atlas']);
+    assert.deepEqual(Object.keys(snap.items), ['item-a']);
+    assert.deepEqual(snap.chatIndex, { 'chat-a': 'l-atlas' });
+    assert.deepEqual(snap.runBotIndex, { 'run-a': 'l-atlas' });
+
+    // If a bot with the same id is deleted and later recreated before initialSyncComplete,
+    // polledBots was cleaned so it gets re-polled immediately on recreation.
+    let bots = LOCAL_BOTS;
+    const { answers, botList } = slowBotList();
+    const orca = fakeOrca(botList, { bots: () => bots, asking: ['Beacon'] });
+    const session = quickSession();
+    await session.step(orca.client);
+    assert.equal(session.snapshot.bots['l-beacon'].needsYouCount, 1);
+
+    bots = [LOCAL_BOTS[0]];
+    await session.step(orca.client); // miss 1
+    await session.step(orca.client); // miss 2 -> Beacon deleted, polledBots cleaned
+    assert.equal(Object.hasOwn(session.snapshot.bots, 'l-beacon'), false);
+
+    bots = LOCAL_BOTS;
+    await session.step(orca.client);
+    assert.equal(session.snapshot.bots['l-beacon'].homeChatId, 'home-l-beacon');
+    assert.equal(session.snapshot.bots['l-beacon'].needsYouCount, 1);
+    answers[0](LOCAL_RESULT);
+    await flush();
+    await session.step(orca.client);
+    assert.equal(session.snapshot.initialSyncComplete, true);
+  });
+
+  test('completes initial sync as soon as a slow empty bot list answers', async () => {
+    const { answers, botList } = slowBotList();
+    const orca = fakeOrca(botList, { bots: () => [], otherBots: () => undefined });
+    const session = quickSession();
+    await session.step(orca.client);
+    assert.equal(session.snapshot.initialSyncComplete, false);
+    answers[0]({ bots: [] });
+    await flush();
+    const tick2 = await session.step(orca.client, { forceFast: true });
+    assert.equal(session.snapshot.initialSyncComplete, true);
+    assert.equal(tick2.snapshot?.initialSyncComplete, true);
+  });
+
+  test('worktree ps ignores remote rows whose hostId starts with runtime:', () => {
+    const snap = createEmptySnapshot();
+    snap.bots['l-atlas'] = {
+      id: 'l-atlas',
+      name: 'Atlas',
+      agent: 'claude',
+      paused: false,
+      specialty: '',
+      status: { kind: 'Idle' },
+      currentTaskTitle: null,
+      currentTool: null,
+      lastActivityAt: null,
+      homeChatId: null,
+      needsYouCount: 0,
+      activeWorkerCount: 0,
+    };
+    snap.botOrder = ['l-atlas'];
+    snap.workers['d-1'] = workerOf('d-1', '', 'Local worker');
+    snap.workers['d-1'].parentBotName = null;
+
+    applyWorktreePs(snap, {
+      ok: true,
+      result: {
+        worktrees: [
+          {
+            worktreeId: 'wt-remote',
+            hostId: 'runtime:remote-host-1',
+            bot: 'Atlas',
+            botHome: true,
+            agents: [
+              {
+                address: 'orca_session_id:remote-c1',
+                paneKey: 'p-remote',
+                state: 'working',
+                toolName: 'bash',
+                taskTitle: 'Remote secret work',
+              },
+              {
+                address: 'term_1',
+                parentPaneKey: 'p-remote',
+                state: 'working',
+                toolName: 'rm',
+                taskTitle: 'Remote worker task',
+              },
+            ],
+          },
+        ],
+      },
+    });
+    assert.equal(snap.bots['l-atlas'].status.kind, 'Idle');
+    assert.equal(snap.bots['l-atlas'].currentTool, null);
+    assert.equal(snap.bots['l-atlas'].currentTaskTitle, null);
+    assert.equal(snap.workers['d-1'].parentBotName, null);
+    assert.equal(snap.workers['d-1'].toolName, null);
+
+    // Local worktrees (hostId: "local") still update local bot state normally
+    applyWorktreePs(snap, {
+      ok: true,
+      result: {
+        worktrees: [
+          {
+            worktreeId: 'wt-local',
+            hostId: 'local',
+            bot: 'Atlas',
+            botHome: true,
+            agents: [
+              {
+                address: 'orca_session_id:local-c1',
+                paneKey: 'p-local',
+                state: 'working',
+                toolName: 'read_file',
+                taskTitle: 'Local task',
+              },
+            ],
+          },
+        ],
+      },
+    });
+    assert.equal(snap.bots['l-atlas'].status.kind, 'Working');
+    assert.equal(snap.bots['l-atlas'].currentTool, 'read_file');
+    assert.equal(snap.bots['l-atlas'].currentTaskTitle, 'Local task');
+  });
+
+  test('ignores malformed or non-ok envelopes without marking botList answered or worktree ps empty', async () => {
+    let bots: typeof LOCAL_BOTS = [LOCAL_BOTS[0]];
+    let botListEnvelope: CliEnvelope<unknown> = { ok: true, result: { bots } };
+    let worktreeEnvelope: CliEnvelope<unknown> | null = null;
+    const orca = fakeOrca(async () => ({ bots }), { bots: () => bots });
+    orca.client.botList = async () => botListEnvelope;
+    const rawWorktreePs = orca.client.worktreePs;
+    orca.client.worktreePs = async (since) => worktreeEnvelope ?? rawWorktreePs(since);
+
+    // 1. Malformed botList envelopes on boot must not set answered / lastSucceeded
+    const bootSession = quickSession();
+    botListEnvelope = { ok: false };
+    await bootSession.step(orca.client, { forceFull: true });
+    assert.equal(bootSession.botListFeed.answered, false);
+    assert.equal(bootSession.botListFeed.lastSucceeded, false);
+
+    botListEnvelope = { ok: true, result: null };
+    await bootSession.step(orca.client, { forceFull: true });
+    assert.equal(bootSession.botListFeed.answered, false);
+    assert.equal(bootSession.botListFeed.lastSucceeded, false);
+
+    // 2. Malformed worktreePs envelopes must not trigger lastPsNamedEmpty deletion when botList is empty
+    const liveSession = quickSession();
+    botListEnvelope = { ok: true, result: { bots } };
+    await liveSession.step(orca.client, { forceFull: true });
+    assert.deepEqual(liveSession.snapshot.botOrder, ['l-atlas']);
+
+    worktreeEnvelope = { ok: false };
+    botListEnvelope = { ok: true, result: { bots: [] } };
+    await liveSession.step(orca.client, { forceFull: true });
+    assert.deepEqual(liveSession.snapshot.botOrder, ['l-atlas']);
+
+    worktreeEnvelope = { ok: true, result: null };
+    await liveSession.step(orca.client, { forceFull: true });
+    assert.deepEqual(liveSession.snapshot.botOrder, ['l-atlas']);
   });
 
   test('`bot list` decides which bots exist when `worktree ps` names none', async () => {
@@ -1022,22 +1395,26 @@ describe('Paired machines: worker payload', () => {
 
   test('gives a remote bot an id that no other bot has', () => {
     const long = 'b'.repeat(120);
-    const taken = ['bot-1', 'bot-1~1', long, `${long}~1`, `${'b'.repeat(118)}~1`];
+    const edgeEmoji = `${'a'.repeat(117)}🤖`;
+    const allEmoji = '🤖'.repeat(60);
+    const taken = ['bot-1', 'bot-1~1', long, `${long}~1`, `${'b'.repeat(118)}~1`, edgeEmoji, allEmoji];
     const local = {
       bots: Object.fromEntries(taken.map((id) => [id, { id, name: `Local ${id}` }])),
       botOrder: taken,
     } as unknown as WorldSnapshot;
     const machines = readPairedMachines({
-      bots: ['bot-1', long].map((id) => ({ id, name: 'Remote', server: STUDIO })),
+      bots: ['bot-1', long, edgeEmoji, allEmoji].map((id) => ({ id, name: 'Remote', server: STUDIO })),
     });
     const merged = withPairedMachines(local, machines, false, 'en');
-    assert.equal(merged.botOrder.length, taken.length + 2);
+    assert.equal(merged.botOrder.length, taken.length + 4);
     assert.equal(new Set(merged.botOrder).size, merged.botOrder.length, 'no id twice');
     for (const id of taken) assert.equal(merged.bots[id].name, `Local ${id}`);
+    const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
     for (const id of merged.botOrder.slice(taken.length)) {
       assert.equal(merged.bots[id].id, id);
       assert.equal(machineOf(merged, id)?.name, 'Studio Mini');
       assert.ok(id.length <= 120, 'still short enough for the appearance settings');
+      assert.equal(loneSurrogate.test(id), false, 'surrogate pair must never be split');
     }
   });
 
@@ -1356,6 +1733,193 @@ describe('Paired machines: views', () => {
       assert.deepEqual(select('l-atlas'), [false, 'false']);
       clickSend();
       assert.deepEqual(sent, [['l-atlas', 'Hello']]);
+    });
+  });
+
+  test('QuickSendBar blocks submit instead of switching to another local bot when target disappears mid-draft', async () => {
+    const fullSnapshot = await uiSnapshot();
+    const withoutBeacon = localSnapshot(fullSnapshot);
+    delete withoutBeacon.bots['l-beacon'];
+    withoutBeacon.botOrder = ['l-atlas'];
+
+    withFakeBrowser(() => {
+      const sent: string[][] = [];
+      const bar = new QuickSendBar({ onSend: (botId, message) => sent.push([botId, message]) });
+      const root = bar.root as unknown as FakeNode;
+      const input = bar.input as unknown as FakeNode;
+      const selectEl = root.all('bw-quicksend-select')[0];
+      const sendBtn = root.all('bw-quicksend-btn')[0];
+      const pressEnter = () => input.onKeyDown?.({ key: 'Enter', preventDefault() {} });
+      const clickSend = () => sendBtn.onClick?.();
+
+      const baseState = {
+        redactMode: false,
+        allowQuickSend: true,
+        demoMode: false,
+        locale: 'en' as const,
+        sending: false,
+      };
+
+      // Case A: caller clears selectedBotId to null while user has a draft for deleted l-beacon
+      bar.update({ ...baseState, snapshot: fullSnapshot, selectedBotId: 'l-beacon' });
+      input.value = 'Deploy to Beacon';
+      bar.update({ ...baseState, snapshot: withoutBeacon, selectedBotId: null });
+      assert.equal(selectEl.value, '');
+      assert.equal(sendBtn.disabled, true);
+      assert.equal(input.value, 'Deploy to Beacon');
+      pressEnter();
+      clickSend();
+      assert.deepEqual(sent, [], 'must not auto-switch and send draft to l-atlas');
+
+      // Case B: even if caller auto-fell back selectedBotId to l-atlas, QuickSendBar still blocks
+      const barAutoFallback = new QuickSendBar({
+        onSend: (botId, message) => sent.push([botId, message]),
+      });
+      const root2 = barAutoFallback.root as unknown as FakeNode;
+      const input2 = barAutoFallback.input as unknown as FakeNode;
+      const selectEl2 = root2.all('bw-quicksend-select')[0];
+      const sendBtn2 = root2.all('bw-quicksend-btn')[0];
+      barAutoFallback.update({ ...baseState, snapshot: fullSnapshot, selectedBotId: 'l-beacon' });
+      input2.value = 'Draft message';
+      barAutoFallback.update({ ...baseState, snapshot: withoutBeacon, selectedBotId: 'l-atlas' });
+      barAutoFallback.update({ ...baseState, snapshot: withoutBeacon, selectedBotId: 'l-atlas' });
+      assert.equal(selectEl2.value, '');
+      assert.equal(sendBtn2.disabled, true);
+      input2.onKeyDown?.({ key: 'Enter', preventDefault() {} });
+      sendBtn2.onClick?.();
+      assert.deepEqual(sent, [], 'auto-fallback selectedBotId must not unlock submit');
+
+      // Explicit user selection via dropdown unlocks submit for the newly chosen bot
+      selectEl.value = 'l-atlas';
+      selectEl.onChange?.();
+      assert.equal(sendBtn.disabled, false);
+      pressEnter();
+      assert.deepEqual(sent, [['l-atlas', 'Deploy to Beacon']]);
+
+      // Case C: passing through 0 bots then a new bot appears keeps targetLostWithDraft locked
+      const baseLocal = localSnapshot(fullSnapshot);
+      const snapOnlyAtlas = structuredClone(baseLocal);
+      delete snapOnlyAtlas.bots['l-beacon'];
+      snapOnlyAtlas.botOrder = ['l-atlas'];
+      const snapEmpty = structuredClone(baseLocal);
+      snapEmpty.bots = {};
+      snapEmpty.botOrder = [];
+      const snapOnlyBeacon = structuredClone(baseLocal);
+      delete snapOnlyBeacon.bots['l-atlas'];
+      snapOnlyBeacon.botOrder = ['l-beacon'];
+
+      sent.length = 0;
+      const barZeroGap = new QuickSendBar({ onSend: (botId, message) => sent.push([botId, message]) });
+      const root3 = barZeroGap.root as unknown as FakeNode;
+      const input3 = barZeroGap.input as unknown as FakeNode;
+      const selectEl3 = root3.all('bw-quicksend-select')[0];
+      const sendBtn3 = root3.all('bw-quicksend-btn')[0];
+      barZeroGap.update({ ...baseState, snapshot: snapOnlyAtlas, selectedBotId: 'l-atlas' });
+      input3.value = 'Draft for Atlas';
+      barZeroGap.update({ ...baseState, snapshot: snapEmpty, selectedBotId: null });
+      barZeroGap.update({ ...baseState, snapshot: snapOnlyBeacon, selectedBotId: 'l-beacon' });
+      assert.equal(selectEl3.value, '');
+      assert.equal(sendBtn3.disabled, true);
+      input3.onKeyDown?.({ key: 'Enter', preventDefault() {} });
+      sendBtn3.onClick?.();
+      assert.deepEqual(sent, [], 'new bot after 0-bot gap must stay blocked until explicit confirm');
+
+      // Clearing draft unlocks bar
+      input3.value = '';
+      input3.onInput?.();
+      assert.equal(selectEl3.value, 'l-beacon');
+      assert.equal(sendBtn3.disabled, false);
+
+      // Case D: consecutive deletions (Atlas -> Beacon -> Cedar) stay locked, then explicit confirmTargetSelection unlocks Beacon
+      const cedarBot: BotState = { ...baseLocal.bots['l-beacon'], id: 'l-cedar', name: 'Cedar' };
+      const snapThree = structuredClone(baseLocal);
+      snapThree.bots['l-cedar'] = cedarBot;
+      snapThree.botOrder = ['l-atlas', 'l-beacon', 'l-cedar'];
+      const snapBeaconCedar = structuredClone(snapThree);
+      delete snapBeaconCedar.bots['l-atlas'];
+      snapBeaconCedar.botOrder = ['l-beacon', 'l-cedar'];
+      const snapOnlyCedar = structuredClone(snapThree);
+      delete snapOnlyCedar.bots['l-atlas'];
+      delete snapOnlyCedar.bots['l-beacon'];
+      snapOnlyCedar.botOrder = ['l-cedar'];
+
+      const barChain = new QuickSendBar({ onSend: (botId, message) => sent.push([botId, message]) });
+      const root4 = barChain.root as unknown as FakeNode;
+      const input4 = barChain.input as unknown as FakeNode;
+      const selectEl4 = root4.all('bw-quicksend-select')[0];
+      const sendBtn4 = root4.all('bw-quicksend-btn')[0];
+      barChain.update({ ...baseState, snapshot: snapThree, selectedBotId: 'l-atlas' });
+      input4.value = 'Check status';
+      barChain.update({ ...baseState, snapshot: snapBeaconCedar, selectedBotId: 'l-beacon' });
+      assert.equal(selectEl4.value, '');
+      assert.equal(sendBtn4.disabled, true);
+      barChain.update({ ...baseState, snapshot: snapOnlyCedar, selectedBotId: 'l-cedar' });
+      assert.equal(selectEl4.value, '');
+      assert.equal(sendBtn4.disabled, true);
+      input4.onKeyDown?.({ key: 'Enter', preventDefault() {} });
+      sendBtn4.onClick?.();
+      assert.deepEqual(sent, [], 'consecutive deletions must not unlock Cedar');
+
+      // Explicit canvas/pill confirmation on l-beacon unlocks sending to l-beacon
+      barChain.update({ ...baseState, snapshot: snapBeaconCedar, selectedBotId: 'l-beacon' });
+      assert.equal(sendBtn4.disabled, true, 'passive selectedBotId update alone must keep lock');
+      barChain.confirmTargetSelection('l-beacon');
+      assert.equal(selectEl4.value, 'l-beacon');
+      assert.equal(sendBtn4.disabled, false);
+      input4.onKeyDown?.({ key: 'Enter', preventDefault() {} });
+      assert.deepEqual(sent, [['l-beacon', 'Check status']]);
+
+      // Case E: confirmTargetSelection on a remote or unknown bot must NOT unlock targetLostWithDraft
+      sent.length = 0;
+      const snapWithRemote = structuredClone(fullSnapshot);
+      const snapWithRemoteAtlasOnly = structuredClone(fullSnapshot);
+      delete snapWithRemoteAtlasOnly.bots['l-beacon'];
+      snapWithRemoteAtlasOnly.botOrder = snapWithRemoteAtlasOnly.botOrder.filter(
+        (id) => id !== 'l-beacon'
+      );
+      const barRemoteGuard = new QuickSendBar({
+        onSend: (botId, message) => sent.push([botId, message]),
+      });
+      const root5 = barRemoteGuard.root as unknown as FakeNode;
+      const input5 = barRemoteGuard.input as unknown as FakeNode;
+      const selectEl5 = root5.all('bw-quicksend-select')[0];
+      const sendBtn5 = root5.all('bw-quicksend-btn')[0];
+      barRemoteGuard.update({ ...baseState, snapshot: snapWithRemote, selectedBotId: 'l-beacon' });
+      input5.value = 'Keep locked';
+      barRemoteGuard.update({
+        ...baseState,
+        snapshot: snapWithRemoteAtlasOnly,
+        selectedBotId: null,
+      });
+      assert.equal(selectEl5.value, '');
+      assert.equal(sendBtn5.disabled, true);
+
+      // Selecting remote r-atlas then pressing Escape (selectedBotId: null) must keep lock
+      barRemoteGuard.confirmTargetSelection('r-atlas');
+      barRemoteGuard.update({
+        ...baseState,
+        snapshot: snapWithRemoteAtlasOnly,
+        selectedBotId: 'r-atlas',
+      });
+      assert.equal(root5.inert, true);
+      barRemoteGuard.update({
+        ...baseState,
+        snapshot: snapWithRemoteAtlasOnly,
+        selectedBotId: null,
+      });
+      assert.equal(root5.inert, false);
+      assert.equal(selectEl5.value, '');
+      assert.equal(sendBtn5.disabled, true);
+      input5.onKeyDown?.({ key: 'Enter', preventDefault() {} });
+      sendBtn5.onClick?.();
+      assert.deepEqual(sent, [], 'remote confirmTargetSelection + Escape must not revert to l-atlas');
+
+      // Explicit confirmation on valid local bot l-atlas unlocks sending
+      barRemoteGuard.confirmTargetSelection('l-atlas');
+      assert.equal(selectEl5.value, 'l-atlas');
+      assert.equal(sendBtn5.disabled, false);
+      input5.onKeyDown?.({ key: 'Enter', preventDefault() {} });
+      assert.deepEqual(sent, [['l-atlas', 'Keep locked']]);
     });
   });
 

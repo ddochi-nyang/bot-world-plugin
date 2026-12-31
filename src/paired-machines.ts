@@ -38,10 +38,10 @@ const MAX_TAG_COLUMNS = 6;
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 /**
  * Characters that show as nothing. Bidi controls can reorder the text around a name, and zero-width
- * ones can leave it blank. Joiners and variation selectors may stay where they are part of an emoji.
+ * ones can leave it blank. Joiners and emoji variation selectors stay only in emoji sequences.
  */
 const INVISIBLE_CHAR_RE =
-  /(?<!\p{Extended_Pictographic}[\ufe0f\u{1f3fb}-\u{1f3ff}]?)\u200d|\u200d(?!\p{Extended_Pictographic})|(?<!\p{Emoji})[\ufe00-\ufe0f]|(?![\u200d\ufe00-\ufe0f])\p{Default_Ignorable_Code_Point}/gu;
+  /(?<!\p{Extended_Pictographic}[\ufe0f\u{1f3fb}-\u{1f3ff}]?)\u200d|\u200d(?!\p{Extended_Pictographic})|(?<!\p{Extended_Pictographic})\ufe0e|(?<!\p{Extended_Pictographic}|[0-9#*])\ufe0f|(?<!\p{Extended_Pictographic})\ufe0f(?!\u20e3)|[\ufe00-\ufe0d\u2800]|(?![\u200d\ufe0e\ufe0f])\p{Default_Ignorable_Code_Point}/gu;
 
 function stripInvisible(text: string): string {
   return text.replace(INVISIBLE_CHAR_RE, '');
@@ -173,10 +173,11 @@ function clipTag(text: string): string {
  * `BS12`, and a name that is already short stays as it is.
  */
 export function machineTag(name: string): string {
-  const lastOctet = /^(?:\d{1,3}\.){3}(\d{1,3})(?::\d+)?$/.exec(name)?.[1];
+  const cleaned = stripInvisible(name).trim();
+  const lastOctet = /^(?:\d{1,3}\.){3}(\d{1,3})(?::\d+)?$/.exec(cleaned)?.[1];
   if (lastOctet) return `.${lastOctet}`;
 
-  const host = name.includes(' ') ? name : name.replace(/(?!^)\..*$/, '');
+  const host = cleaned.includes(' ') ? cleaned : cleaned.replace(/(?!^)\..*$/, '');
   const base = host.replace(/^\S+['’]s\s+/, '');
   if (columns(base) <= MAX_TAG_COLUMNS) return base;
 
@@ -192,9 +193,17 @@ export function machineTag(name: string): string {
 /** Returns the id itself, or a changed one if another bot has it already. */
 function freeBotId(bots: Readonly<Record<string, BotState>>, id: string, machineNumber: number): string {
   let free = id;
+  const codepoints = Array.from(id);
   for (let n = machineNumber; Object.hasOwn(bots, free); n++) {
     const suffix = `~${n}`;
-    free = id.slice(0, MAX_BOT_ID_CHARS - suffix.length) + suffix;
+    const budget = MAX_BOT_ID_CHARS - suffix.length;
+    let end = Math.min(codepoints.length, budget);
+    let prefix = codepoints.slice(0, end).join('');
+    while (prefix.length > budget && end > 0) {
+      end--;
+      prefix = codepoints.slice(0, end).join('');
+    }
+    free = prefix + suffix;
   }
   return free;
 }

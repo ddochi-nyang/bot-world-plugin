@@ -9,6 +9,7 @@ import {
   applyStatus,
   applyWorkerList,
   applyWorktreePs,
+  asObj,
   pruneSnapshotState,
   rebaselineSnapshot,
   removeBot,
@@ -27,6 +28,12 @@ const MAX_CONCURRENT_CLI = 4;
 const BOT_LIST_GRACE_MS = 750;
 const BOT_LIST_FAILURES_UNTIL_OFFLINE = 2;
 const MAX_SKIPPED_BOT_LISTS = 3;
+
+function hasValidEnvelopeResult(
+  env: CliEnvelope<unknown> | null | undefined
+): env is CliEnvelope<unknown> {
+  return Boolean(env && env.ok === true && asObj(env.result) !== null);
+}
 
 export function computeSnapshotFingerprint(snapshot: WorldSnapshot): string {
   return JSON.stringify({
@@ -72,7 +79,12 @@ async function runWithConcurrency<T>(
   return results;
 }
 
-type BotListCall = { done: Promise<void>; stale: boolean; next: (() => void) | null };
+type BotListCall = {
+  done: Promise<void>;
+  stale: boolean;
+  startedAtPsGen: number;
+  next: (() => void) | null;
+};
 
 /**
  * Runs `bot list` without letting it hold up a tick. Orca waits for every paired computer before it
@@ -87,28 +99,37 @@ class BotListFeed {
   settled = false;
   /** True once a call to this runtime has worked. */
   answered = false;
+  /** True when the latest finished `bot list` call succeeded. */
+  lastSucceeded = false;
+  /** The `psGen` when the latest applied `bot list` call was started. */
+  appliedStartPsGen = 0;
   /** This computer's bots in the last answer. */
   localBotIds: ReadonlySet<string> = new Set();
   graceMs = BOT_LIST_GRACE_MS;
   private failures = 0;
   private turnsToSkip = 0;
   private call: BotListCall | null = null;
-  private result: { env: CliEnvelope<unknown> | null } | null = null;
+  private result: { env: CliEnvelope<unknown> | null; startedAtPsGen: number } | null = null;
 
   /**
    * Starts a call, but never a second one next to it, because each takes up a CLI slot while it
    * runs. After a restart of Orca, the new runtime is asked once the call to the old one is over.
    */
-  start(cli: OrcaClient): void {
+  start(cli: OrcaClient, getPsGen: () => number = () => 0): void {
     if (this.call) {
-      if (this.call.stale) this.call.next = () => this.start(cli);
+      if (this.call.stale) this.call.next = () => this.start(cli, getPsGen);
       return;
     }
     if (this.turnsToSkip > 0) {
       this.turnsToSkip--;
       return;
     }
-    const call: BotListCall = { done: Promise.resolve(), stale: false, next: null };
+    const call: BotListCall = {
+      done: Promise.resolve(),
+      stale: false,
+      startedAtPsGen: getPsGen(),
+      next: null,
+    };
     this.call = call;
     call.done = cli
       .botList()
@@ -116,7 +137,7 @@ class BotListFeed {
       .then((env) => {
         this.call = null;
         if (call.stale) call.next?.();
-        else this.result = { env };
+        else this.result = { env, startedAtPsGen: call.startedAtPsGen };
       });
   }
 
@@ -130,25 +151,36 @@ class BotListFeed {
     clearTimeout(timer);
   }
 
+  peekResultStartPsGen(): number | null {
+    return this.result ? this.result.startedAtPsGen : null;
+  }
+
   /** Takes in a call that is over. Only for the poller itself, never while a tier is running. */
-  applyTo(snapshot: WorldSnapshot): void {
+  applyTo(
+    snapshot: WorldSnapshot,
+    options?: { skipBotIds?: ReadonlySet<string> }
+  ): { ok: boolean; startedAtPsGen: number } | null {
     const { result } = this;
-    if (!result) return;
+    if (!result) return null;
     this.result = null;
     this.settled = true;
-    if (result.env) {
+    if (hasValidEnvelopeResult(result.env)) {
       this.answered = true;
+      this.lastSucceeded = true;
+      this.appliedStartPsGen = result.startedAtPsGen;
       this.failures = 0;
-      this.localBotIds = new Set(applyBotList(snapshot, result.env));
+      this.localBotIds = new Set(applyBotList(snapshot, result.env, options));
       this.setMachines(readPairedMachines(result.env.result, this.machines));
-      return;
+      return { ok: true, startedAtPsGen: result.startedAtPsGen };
     }
     // The bots from the last answer stay until a call works again.
+    this.lastSucceeded = false;
     this.failures++;
     this.turnsToSkip = Math.min(MAX_SKIPPED_BOT_LISTS, 2 ** (this.failures - 1) - 1);
     if (this.failures === BOT_LIST_FAILURES_UNTIL_OFFLINE) {
       this.setMachines(this.machines.map((machine) => ({ ...machine, reachable: false })));
     }
+    return { ok: false, startedAtPsGen: result.startedAtPsGen };
   }
 
   /** Makes the next start() ask, even after failures. */
@@ -162,6 +194,8 @@ class BotListFeed {
     this.localBotIds = new Set();
     this.settled = false;
     this.answered = false;
+    this.lastSucceeded = false;
+    this.appliedStartPsGen = 0;
     this.failures = 0;
     this.turnsToSkip = 0;
     this.result = null;
@@ -191,12 +225,24 @@ export class PollerSession {
   fastIntervalMs = FAST_INTERVAL_MS;
   uiActive = true;
   readonly botListFeed = new BotListFeed();
-  /** Every bot that `worktree ps` has named, and whether it still does. */
-  private readonly namedByPs = new Map<string, boolean>();
+  /** Every bot that `worktree ps` has named, mapped to consecutive miss count (0 = seen in latest). */
+  private readonly namedByPs = new Map<string, number>();
+  /** The `psGen` when each bot was first seen by `worktree ps`. */
+  private readonly seenByPsFirstGen = new Map<string, number>();
+  /** Bots deleted after `worktree ps`, mapped to the `psGen` when deleted. */
+  private readonly deletedAtPsGen = new Map<string, number>();
   /** Bots whose items and chats have been read. */
   private readonly polledBots = new Set<string>();
+  private psGen = 0;
+  private lastWorktreePs: CliEnvelope<unknown> | null = null;
+  private lastWorktreePsGen = 0;
+  private lastPsNamedEmpty = false;
   private lastEmittedFingerprint: string | null = null;
   private hasEmittedInitial = false;
+
+  currentPsGen(): number {
+    return this.psGen;
+  }
 
   private fingerprint(): string {
     return computeSnapshotFingerprint(this.snapshot) + this.botListFeed.machinesJson;
@@ -238,7 +284,13 @@ export class PollerSession {
     rebaselineSnapshot(this.snapshot);
     this.botListFeed.reset();
     this.namedByPs.clear();
+    this.seenByPsFirstGen.clear();
+    this.deletedAtPsGen.clear();
     this.polledBots.clear();
+    this.psGen = 0;
+    this.lastWorktreePs = null;
+    this.lastWorktreePsGen = 0;
+    this.lastPsNamedEmpty = false;
   }
 
   triggerRebaseline(): void {
@@ -259,23 +311,91 @@ export class PollerSession {
   }
 
   private async runFastTier(cli: OrcaClient): Promise<void> {
-    const named = await pollFastTier(cli, this.snapshot);
-    if (named.length === 0) return;
-    for (const id of this.namedByPs.keys()) this.namedByPs.set(id, false);
-    for (const id of named) this.namedByPs.set(id, true);
+    const { named, worktreesEnv } = await pollFastTier(cli, this.snapshot);
+    if (!hasValidEnvelopeResult(worktreesEnv)) {
+      return;
+    }
+    this.psGen++;
+    this.lastWorktreePs = worktreesEnv;
+    this.lastWorktreePsGen = this.psGen;
+    if (named.length === 0) {
+      this.lastPsNamedEmpty = true;
+      return;
+    }
+    this.lastPsNamedEmpty = false;
+    for (const [id, misses] of this.namedByPs) {
+      this.namedByPs.set(id, misses + 1);
+    }
+    for (const id of named) {
+      this.namedByPs.set(id, 0);
+      if (!this.seenByPsFirstGen.has(id)) {
+        this.seenByPsFirstGen.set(id, this.psGen);
+      }
+      this.deletedAtPsGen.delete(id);
+    }
+  }
+
+  applyPendingBotList(): void {
+    const pendingStartPsGen = this.botListFeed.peekResultStartPsGen();
+    let skipBotIds: Set<string> | undefined;
+    if (pendingStartPsGen !== null) {
+      for (const [id, deletedGen] of this.deletedAtPsGen) {
+        if (deletedGen > pendingStartPsGen) {
+          skipBotIds ??= new Set();
+          skipBotIds.add(id);
+        } else {
+          this.deletedAtPsGen.delete(id);
+        }
+      }
+    }
+    const outcome = this.botListFeed.applyTo(this.snapshot, { skipBotIds });
+    if (!outcome?.ok) return;
+    // If worktree ps ran more recently than when this bot list started, re-apply it so that
+    // newer local bots stay in botOrder and newer names/paused states are not reverted.
+    if (this.lastWorktreePs !== null && this.lastWorktreePsGen > outcome.startedAtPsGen) {
+      applyWorktreePs(this.snapshot, this.lastWorktreePs);
+    }
+  }
+
+  private deleteBot(id: string): void {
+    removeBot(this.snapshot, id);
+    this.namedByPs.delete(id);
+    this.seenByPsFirstGen.delete(id);
+    this.polledBots.delete(id);
+    this.deletedAtPsGen.set(id, this.psGen);
   }
 
   /**
-   * Takes out bots that were deleted in Orca. `worktree ps` runs on every tick, so it decides about
-   * each bot it has ever named, and a slow or failing `bot list` changes nothing about them.
-   * `bot list` decides about the others. Until one of the two names a bot, all of them stay.
+   * Takes out bots that were deleted in Orca. `worktree ps` runs on every tick, so a bot it
+   * previously named is removed after two consecutive misses (or one miss if a newer `bot list`
+   * confirms it gone). When the last local bot is deleted and `worktree ps` omits `otherBots`,
+   * a succeeding empty `bot list` confirms removal.
    */
   private removeDeletedBots(): void {
-    const { localBotIds } = this.botListFeed;
+    const { localBotIds, lastSucceeded, appliedStartPsGen } = this.botListFeed;
     if (this.namedByPs.size === 0 && localBotIds.size === 0) return;
+    const emptyConfirmedByPs =
+      this.namedByPs.size > 0 && this.lastPsNamedEmpty && lastSucceeded && localBotIds.size === 0;
     for (const id of Object.keys(this.snapshot.bots)) {
-      const exists = this.namedByPs.get(id) ?? localBotIds.has(id);
-      if (!exists) removeBot(this.snapshot, id);
+      if (emptyConfirmedByPs && appliedStartPsGen >= (this.seenByPsFirstGen.get(id) ?? 0)) {
+        this.deleteBot(id);
+        continue;
+      }
+      const psMisses = this.namedByPs.get(id);
+      if (psMisses !== undefined) {
+        if (psMisses >= 2) {
+          this.deleteBot(id);
+        } else if (
+          psMisses === 1 &&
+          lastSucceeded &&
+          !localBotIds.has(id) &&
+          appliedStartPsGen >= (this.seenByPsFirstGen.get(id) ?? 0)
+        ) {
+          this.deleteBot(id);
+        }
+      } else if (!localBotIds.has(id)) {
+        this.deleteBot(id);
+      }
     }
   }
 
@@ -398,8 +518,11 @@ export class PollerSession {
     }
 
     if (!runtimeUnavailable) {
-      this.botListFeed.applyTo(this.snapshot);
+      this.applyPendingBotList();
       this.removeDeletedBots();
+      if (this.slowSynced && this.botListFeed.answered && this.snapshot.botOrder.length === 0) {
+        this.mediumSynced = true;
+      }
       // The first sync needs the items and chats of every bot, also of one that was named late.
       const unpolled = this.snapshot.botOrder.some((id) => !this.polledBots.has(id));
       if (unpolled && !this.snapshot.initialSyncComplete) {
@@ -479,7 +602,7 @@ async function pollSlowTier(cli: OrcaClient, session: PollerSession): Promise<bo
   }
 
   if (cli.isStopped()) throw new OrcaCliError('stopped', 'Poller stopped');
-  botListFeed.start(cli);
+  botListFeed.start(cli, () => session.currentPsGen());
   const [runsRes, autoListRes, autoRunsRes] = await Promise.allSettled([
     cli.orchestrationRunList(),
     cli.automationsList(),
@@ -495,7 +618,7 @@ async function pollSlowTier(cli: OrcaClient, session: PollerSession): Promise<bo
     }
   }
 
-  botListFeed.applyTo(snapshot);
+  session.applyPendingBotList();
   if (runsRes.status === 'fulfilled') {
     applyRunList(snapshot, runsRes.value);
   }
@@ -521,8 +644,11 @@ async function pollSlowTier(cli: OrcaClient, session: PollerSession): Promise<bo
   return rebaselined;
 }
 
-/** Returns the ids of the bots that `worktree ps` names. */
-async function pollFastTier(cli: OrcaClient, snapshot: WorldSnapshot): Promise<string[]> {
+/** Returns the ids of the bots that `worktree ps` names, along with the raw envelope. */
+async function pollFastTier(
+  cli: OrcaClient,
+  snapshot: WorldSnapshot
+): Promise<{ named: string[]; worktreesEnv: CliEnvelope<unknown> }> {
   if (cli.isStopped()) throw new OrcaCliError('stopped', 'Poller stopped');
   const [inbox, firstWorkers, worktrees] = await Promise.all([
     cli.orchestrationInbox(30),
@@ -562,7 +688,7 @@ async function pollFastTier(cli: OrcaClient, snapshot: WorldSnapshot): Promise<s
   snapshot.runtime.connected = true;
   snapshot.runtime.reachable = true;
   snapshot.runtime.retryAfterSecs = null;
-  return namedBots;
+  return { named: namedBots, worktreesEnv: worktrees };
 }
 
 function extractNextWorkerCursor(workers: Awaited<ReturnType<OrcaClient['orchestrationWorkerList']>>): string | null {
